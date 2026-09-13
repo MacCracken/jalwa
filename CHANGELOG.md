@@ -1,5 +1,46 @@
 # Changelog
 
+## [1.4.5] - cyrius 6.6.3, aligned to dhvani 2.2.4
+
+Toolchain `cyrius` 6.5.36 → **6.6.3**. No source change.
+
+jalwa could not build on 6.6.x: four vendored bundles — `abaco`, `dhvani`, `mishran`, `vani` —
+still used the pre-6.6.0 Result shape (single-value binds and one-argument `result_unwrap`),
+and all 35 test files failed to compile. Every one of those is fixed at its current release,
+so this is a pin move, not a code change.
+
+### Dependencies
+
+| dep | was | now |
+|---|---|---|
+| abaco | 2.4.5 | **2.4.6** |
+| chitra | 1.0.1 | **1.0.3** |
+| darshana | 1.0.0 | **1.1.2** |
+| dhvani | 2.2.1 | **2.2.4** |
+| kashi | 1.0.6 | **1.0.7** |
+| mishran | 0.5.6 | **0.5.7** |
+| rupa | 0.1.6 | **0.1.7** |
+| sankoch | 2.7.10 | **2.7.15** |
+| setu | 0.8.8 | **0.8.9** |
+| shravan | 2.8.0 | **2.8.1** |
+| vani | 1.2.2 | **1.2.5** |
+
+dhvani is the all-purpose sound library and holds the stack's versions, so the deps jalwa
+shares with it — `abaco`, `sankoch`, `shravan`, `vani` — now match dhvani 2.2.4 exactly.
+
+Verified the way CI builds it (no sibling checkouts, every dep — dhvani
+2.2.4 included — cloned from its tag): build clean, **35/35** tests pass.
+
+### Notes
+
+- Four `undefined function` warnings (`http_get`, `http_status`, `http_body`, `http_body_len`)
+  come from abaco's `CurrencyCache_fetch`, which calls `lib/http.cyr` without abaco's bundle
+  sidecar declaring `http`. jalwa never calls it — the DCE pass lists it dead — and it predates
+  this release (abaco 2.4.5 carried it too). It is abaco's to fix.
+- `cyrius deps` reports "refusing to overwrite stdlib leaf" for `vani`, `sakshi`, `patra` and
+  `yukti`: jalwa declares them as stdlib leaves and also receives them as packages. The kept
+  copies are byte-identical to the pinned releases, so the build is unaffected.
+
 ## [1.4.4] - 2026-09-01
 
 ### Changed — cyrius pin 6.5.5 -> 6.5.36; every dep to its latest release
