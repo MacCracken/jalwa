@@ -153,3 +153,89 @@ un-ported design content after the v1.2.x arc. jalwa's GUI is a **CPU-framebuffe
   ~600 ms spring on track change). *Pure pixel math, AI-optional* — the extraction/easing is CPU-feasible and
   could land ahead of the GPU work, feeding the existing 8-slot active palette (`gui/theme.cyr`).
 - **Calm mode** (halve motion, dim bloom ~60%, freeze particles) as an accessibility toggle over the above.
+
+---
+
+## Moving the cyrius pin to 6.6.6
+
+✅ **Done in 1.4.6, past 6.6.6 to `cyrius = "6.6.20"`.** No source change was needed. The checks
+below all passed: host and `--agnos` both build, the AGNOS binary carries 800×600 (host 900×600),
+35/35 suites are green, and a 3-track playlist rewritten as 1 track leaves no stale tail. See the
+1.4.6 CHANGELOG entry.
+
+### O_TRUNC: two sites, both Linux/AGNOS-only
+
+jalwa writes with `O_TRUNC` in two places, both as the literal `577`
+(`O_WRONLY|O_CREAT|O_TRUNC`):
+
+- `src/core/playlist_io.cyr:33` — M3U playlist write
+- `src/gui/raster.cyr:344` — album-art / raster dump
+
+Before 6.6.6, a PE build's `O_TRUNC` did not truncate: rewriting a shorter playlist over a
+longer one would have left the old tail behind, producing a playlist with stale trailing
+entries and no error anywhere. **jalwa is not exposed** — checked, not assumed: CI is
+`ubuntu-latest` only, the sole conditional in `src/` is `CYRIUS_TARGET_AGNOS`, there is no
+`CYRIUS_TARGET_WIN` / `_TARGET_PE` branch and no PE cross-bin in `cyrius.cyml`, and the 22
+raw `syscall(N, …)` sites in `src/` are Linux numbers. jalwa is an AGNOS/Linux player.
+
+Worth noting anyway because **playlist_io is a rewrite-in-place path**, which is the exact
+shape the defect ate. If a Windows target is ever proposed, these two lines are the first to
+re-check.
+
+### The duplicate globals are `#ifdef`-guarded — verified, not waved through
+
+6.6.6 changes global redeclaration: a global redeclared later now wins **everywhere from
+program start** (the old "last definition wins" warning was false), and a global declared in
+two co-linked files with a different type or size is now a **compile error**. jalwa has five
+names declared twice, so this was checked line by line:
+
+- `JLW_GUI_WIN_W` / `JLW_GUI_WIN_H` — `src/gui/present.cyr:21–26`, and the two `W` values
+  **differ** (`800` vs `900`). They sit in mutually exclusive `#ifdef CYRIUS_TARGET_AGNOS` /
+  `#ifndef CYRIUS_TARGET_AGNOS` arms, so exactly one reaches the compiler per build.
+- `jlw_win_w` / `jlw_win_h` / `jlw_shm_ptr` — declared in both `src/gui/wayland.cyr` and
+  `src/gui/setu_present.cyr`. `src/main.cyr:44–47` includes **exactly one** of those two
+  backends per target, so they are never co-linked.
+
+**Conclusion: no change needed.** But this is the repo in the slice where that rule could
+have bitten, and the guard that saves it is a `#ifdef` in one file and an `include` choice in
+another — so after the bump, build **both** arms (host and `--agnos`) rather than only the
+host one, and confirm the window width the AGNOS build uses is 800 and not 900. That single
+number is the cheapest proof the guard still holds.
+
+### What else was checked
+
+- **No shape the new refusals catch.** jalwa declares 46 `Jlw*` structs and **not one** is a
+  by-value fn parameter, a fn return type, or a `var x: JlwT = …` declaration — all are
+  heap-offset layouts behind raw pointers, so neither the struct-copy refusal nor the
+  by-value deep-copy change touches a line. No `async fn`, no `operator` fn, no
+  SIMD-returning fn, no fn mixing pair and scalar returns, no `var` inside a top-level block
+  (zero top-level `{` / `if (` / `while (` at column 0), no raw `SYS_STATFS`, no
+  `lib/regression.cyr` consumer, no `vec_*` of jalwa's own, no symlink in `lib/`.
+- `file_exists` is used at `src/mcp.cyr:121`, `src/main.cyr:113/124` and
+  `src/playback/engine.cyr:210`. 6.6.6 stops `file_exists` requesting write access so it
+  succeeds on read-only files and volumes — that is the **PE** access-mode decode, so not a
+  behaviour change for jalwa's builds, but it is the right semantics for a media player
+  probing files on read-only mounts if a port ever happens.
+
+### What it gains
+
+6.6.4's ≥64 KB string-literal read-back fix (jalwa's longest literal is 5,111 B in
+`src/gui/raster.cyr` — not reachable today, but raster/GUI blobs are the part that grows);
+6.6.5's aggregate-layout fix, silently wrong since 5.8.17, which for 46 struct layouts is the
+headline; the three corrected ENTRY stack bases; and 6.6.6's nine new refusals.
+
+### Verify after bumping
+
+`cyrius deps` → `cyrius build` **and** `cyrius build --agnos` → `cyrius test` → the Rust
+oracle parity runs (`rust-old/`) → the playlist round-trip specifically: write a long
+playlist, rewrite it with a shorter one, and confirm no stale tail. That is a 30-second
+check and it is the one that would have caught the `O_TRUNC` class on any target.
+
+### darshana ≥ 1.3.0 raises the floor further
+
+**darshana 1.3.0 needs cyrius ≥ 6.7.2** (found by darshana 1.3.0, 2026-10-12). Its
+bundle declares private constants with `const` (cyrius 6.7.2), so under this repo's
+`cyrius = "6.6.20"` pin a darshana ≥ 1.3.0 bundle fails to compile (`expected '=', got
+identifier` — measured under 6.6.20 and 6.7.1; 1.2.1's bundle compiles under both, and 1.4.6 ships
+it).
+Move the toolchain pin first; darshana 1.3.0 is tested on 6.7.9.

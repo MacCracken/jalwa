@@ -1,5 +1,86 @@
 # Changelog
 
+## [1.4.6] - cyrius 6.6.20, aligned to dhvani 2.2.7
+
+Toolchain `cyrius` 6.6.3 → **6.6.20**. No source change.
+
+Every dep moves to its release pinned to 6.6.20. dhvani 2.2.7 is dhvani's 6.6.20 release and
+holds the stack's versions, so the deps jalwa shares with it — `abaco`, `sankoch`, `shravan`,
+`vani` — match it exactly again.
+
+### Dependencies
+
+| dep | was | now | pinned by |
+|---|---|---|---|
+| abaco | 2.4.6 | **2.4.13** | its 6.6.20 tag |
+| chitra | 1.0.3 | **1.0.4** | its 6.6.20 tag |
+| darshana | 1.1.2 | **1.2.1** | its newest 6.6.20 tag (1.3.0+ needs cyrius ≥ 6.7.2) |
+| dhvani | 2.2.4 | **2.2.7** | its 6.6.20 tag |
+| kashi | 1.0.7 | **1.1.1** | its 6.6.20 tag |
+| mishran | 0.5.7 | 0.5.7 | unchanged — its latest release (pins 6.6.2); there is no 6.6.20 tag |
+| rupa | 0.1.7 | **0.1.9** | its 6.6.20 tag |
+| sankoch | 2.7.15 | **2.8.1** | 6.6.20 stdlib snapshot (fold), = dhvani 2.2.7 |
+| setu | 0.8.9 | **0.8.14** | its 6.6.20 tag |
+| shravan | 2.8.1 | **2.8.2** | its 6.6.20 tag |
+| vani | 1.2.5 | **1.2.9** | 6.6.20 stdlib snapshot (fold), = dhvani 2.2.7 |
+
+sankoch 2.8.2 exists (pinned to 6.6.18), but 6.6.20's snapshot ships 2.8.1 and both shravan 2.8.2
+and dhvani 2.2.7 pin 2.8.1. The transitive deps that come in through dhvani follow its batch:
+hisab 2.11.2 → **3.3.7**, sakshi 2.5.2 → **2.5.7**, patra 1.14.2 → **1.15.2**, yukti 2.3.11 →
+**2.3.15**, and one patch step each for goonj, naad, svara, nidhi, ghurni, garjan, prani, varna,
+shabdakosh and shabda.
+
+### `lib/` and `cyrius.lock`
+
+- `lib/` is the full 6.6.20 snapshot — 113 files, byte-identical, now including `alloc_cx`,
+  `poison` and `tls_hostid` — plus 20 dep bundles, each byte-identical to its tag's `dist/`. The
+  five folds kept as stdlib leaves (vani, sakshi, patra, yukti, sankoch) are also byte-identical
+  to the dep tags.
+- 41 stdlib files outside `[deps].stdlib` (`async`, `sigil`, `regex`, `tls_native*`, …) had been
+  carrying content from **older pins**, some from before 6.6.3: `cyrius lib sync` rewrites only
+  the declared subset, so they were never refreshed, and the lock recorded their old hashes.
+  `cyrius lib sync --full --relock` replaced them.
+- `cyrius.lock` was regenerated from scratch: 133 locked, 25 commit pins, `cyrius deps --verify`
+  133 / 0. `cyrius deps --relock` over the old lock had kept all 24 superseded commit rows next to
+  the new ones.
+
+### Verified
+
+- `cyrius build` host **and** `--agnos`: both clean. Host binary 7,069,344 → 7,710,976 B; agnos
+  7,638,120 B.
+- `cyrius test`: **35/35** suites, **1,331** assertions, 0 failed.
+- 6.6.6's global-redeclaration rule against the duplicate `JLW_GUI_WIN_W/H`: the AGNOS binary
+  carries 800×600 and the host binary 900×600, so the `#ifdef` split still holds.
+- `O_TRUNC`: a 3-track playlist rewritten as a 1-track one leaves exactly the short file (53 B,
+  1 entry), with no stale tail.
+- Symbol audit over all of `lib/`, old vs new: 695 functions left and 48 changed arity. jalwa calls
+  162 lib functions; none changed arity, and one left: **`f64_ge`** (`src/gui/draw.cyr:490`, the EQ
+  bar direction), which became a cycc builtin at 6.6.13. A throwaway probe compared the builtin with
+  the retired `lib/math.cyr` body on 16 boundary values (±0, ±0.5, ±1, ±3.75, ±inf, ±NaN, ± the
+  smallest subnormal, 2^52, the largest finite): 256 comparisons, **0 differences**. A `gt`-for-`ge`
+  mutant is caught.
+- No jalwa function collides with a lib function. The leaves that only a sidecar asks for (`http`
+  for abaco, `mmap` for shabdakosh) resolve, and neither build has an `undefined function`.
+- MCP `serverInfo.version` reports `1.4.6`.
+
+### Notes
+
+- The four abaco `http_*` undefined warnings from 1.4.5 are **gone**: abaco 2.4.13's sidecar
+  declares `http`.
+- setu 0.8.14 trimmed its sidecar to six leaves: `result`, `net` and `args` left it. jalwa
+  declares all three itself, and mishran 0.5.7 still needs `net` and `result`. The `cyrius.cyml`
+  comment that said setu needed `net` is corrected.
+- kashi 1.1.0 names jalwa among the consumers that hand CP437 cells to `kashi_glyph_row`. jalwa
+  folds UTF-8 itself, so it is in the "no glyph change" group, and `gui_raster`'s pixel tests
+  agree.
+- Pre-existing, warned on every build: `DH_SIZE` is defined by both yukti (DeviceHealth, 24) and
+  goonj (88). goonj's comes later and wins everywhere. Both use it only as an `alloc()` size, so
+  yukti's DeviceHealth is over-allocated, which is harmless. Both definitions were already in
+  1.4.5's `lib/`. It belongs to yukti/goonj (dhvani links the same pair).
+- Unchanged from 1.4.5: the duplicate-fn warnings inside upstream bundles (`detect_format` in
+  sankoch/shravan, shravan's two `silk_*` copies, `DcBlocker_*` in garjan/prani), and
+  `cyrius deps`'s "refusing to overwrite stdlib leaf" for vani, sakshi, patra and yukti.
+
 ## [1.4.5] - cyrius 6.6.3, aligned to dhvani 2.2.4
 
 Toolchain `cyrius` 6.5.36 → **6.6.3**. No source change.

@@ -4,7 +4,7 @@ version = "${file:VERSION}"
 description = "jalwa — AI-native media player for AGNOS. Cyrius port of a 15,355-line Rust workspace (rust-old/)."
 license = "GPL-3.0-only"
 language = "cyrius"
-cyrius = "6.6.3"
+cyrius = "6.6.20"
 
 [build]
 entry = "src/main.cyr"
@@ -37,10 +37,12 @@ modules = ["dist/mishran.cyr"]
 # explicit path > `$SETU_SOCKET` > `SETU_UNIX_PATH` (= `/tmp/setu-display.sock`). Consumers MUST
 # pass 0 — a client still dialing its own `/tmp/aethersafha-setu.sock` literal now fails every
 # connect with ENOENT. `src/gui/setu_present.cyr` passes 0 accordingly.
-# ⚠ `net` is still a live stdlib dep: setu's own `dist/setu.deps` declares it.
+# ⚠ `net` stays a live stdlib dep, but no longer for setu: 0.8.14 trimmed `dist/setu.deps` to
+# syscalls/alloc/string/fmt/io/chrono (`result`, `net`, `args` left it). mishran 0.5.7's sidecar
+# still declares `net` + `result`, and jalwa declares all three itself.
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.8.9"
+tag = "0.8.14"
 modules = ["dist/setu.cyr"]
 
 # rupa — the shared desktop theme-token core (MUDRA / SHANTA). jalwa keeps its own
@@ -49,34 +51,34 @@ modules = ["dist/setu.cyr"]
 # every other app. Only the SYSTEM branch of gui/theme.cyr reads rupa_theme_*.
 [deps.rupa]
 git = "https://github.com/MacCracken/rupa.git"
-tag = "0.1.7"
+tag = "0.1.9"
 modules = ["dist/rupa.cyr"]
 
 [deps.dhvani]
 git = "https://github.com/MacCracken/dhvani.git"
-tag = "2.2.4"
+tag = "2.2.7"
 modules = ["dist/dhvani.cyr"]
 
 [deps.abaco]
 git = "https://github.com/MacCracken/abaco.git"
-tag = "2.4.6"
+tag = "2.4.13"
 modules = ["dist/abaco.cyr"]
 
 [deps.darshana]
 git = "https://github.com/MacCracken/darshana.git"
-tag = "1.1.2"
+tag = "1.2.1"
 modules = ["dist/darshana.cyr"]
 
 # sankoch before shravan (shravan depends on sankoch). Audio codecs (decode/probe/
 # tags) go through shravan -- tarang is video-only.
 [deps.sankoch]
 git = "https://github.com/MacCracken/sankoch.git"
-tag = "2.7.15"
+tag = "2.8.1"
 modules = ["dist/sankoch.cyr"]
 
 [deps.shravan]
 git = "https://github.com/MacCracken/shravan.git"
-tag = "2.8.1"
+tag = "2.8.2"
 modules = ["dist/shravan.cyr"]
 
 # chitra — pure-Cyrius CPU image decoder (PNG + baseline JPEG -> RGBA8). Powers real
@@ -84,19 +86,19 @@ modules = ["dist/shravan.cyr"]
 # so it MUST resolve after [deps.sankoch] (dep order = concat order).
 [deps.chitra]
 git = "https://github.com/MacCracken/chitra.git"
-tag = "1.0.3"
+tag = "1.0.4"
 modules = ["dist/chitra.cyr"]
 
 # vani = ALSA/agnos audio OUTPUT (playback sink). Audio pipeline:
 # shravan decode -> dhvani DSP -> vani out. Not tarang (video-only).
 [deps.vani]
 git = "https://github.com/MacCracken/vani.git"
-tag = "1.2.5"
+tag = "1.2.9"
 modules = ["dist/vani.cyr"]
 
 # kashi — freestanding VGA 8x16 font-data core (zero stdlib: load8/store8 + arithmetic).
 # Provides kashi_glyph_row(font_id, ch, row) for the GUI CPU rasterizer (src/gui/raster.cyr).
 [deps.kashi]
 git = "https://github.com/MacCracken/kashi.git"
-tag = "1.0.7"
+tag = "1.1.1"
 modules = ["src/font_data.cyr"]
