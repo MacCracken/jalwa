@@ -161,7 +161,8 @@ un-ported design content after the v1.2.x arc. jalwa's GUI is a **CPU-framebuffe
 ✅ **Done in 1.4.6, past 6.6.6 to `cyrius = "6.6.20"`.** No source change was needed. The checks
 below all passed: host and `--agnos` both build, the AGNOS binary carries 800×600 (host 900×600),
 35/35 suites are green, and a 3-track playlist rewritten as 1 track leaves no stale tail. See the
-1.4.6 CHANGELOG entry.
+1.4.6 CHANGELOG entry. **1.5.0** moved on to `cyrius = "6.7.9"` and re-ran the same checks, all
+passing, plus a 6.7 language audit.
 
 ### O_TRUNC: two sites, both Linux/AGNOS-only
 
@@ -233,9 +234,10 @@ check and it is the one that would have caught the `O_TRUNC` class on any target
 
 ### darshana ≥ 1.3.0 raises the floor further
 
+✅ **Cleared in 1.5.0**: the pin is `cyrius = "6.7.9"` and jalwa ships darshana 1.3.0.
+
 **darshana 1.3.0 needs cyrius ≥ 6.7.2** (found by darshana 1.3.0, 2026-10-12). Its
-bundle declares private constants with `const` (cyrius 6.7.2), so under this repo's
-`cyrius = "6.6.20"` pin a darshana ≥ 1.3.0 bundle fails to compile (`expected '=', got
-identifier` — measured under 6.6.20 and 6.7.1; 1.2.1's bundle compiles under both, and 1.4.6 ships
-it).
-Move the toolchain pin first; darshana 1.3.0 is tested on 6.7.9.
+bundle declares private constants with `const` (cyrius 6.7.2), so under a 6.6.x pin a
+darshana ≥ 1.3.0 bundle fails to compile (`expected '=', got identifier` — measured under
+6.6.20 and 6.7.1; 1.2.1's bundle compiles under both, and 1.4.6 shipped it). darshana 1.3.0 is
+tested on 6.7.9.

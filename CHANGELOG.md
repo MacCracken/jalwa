@@ -1,5 +1,104 @@
 # Changelog
 
+## [1.5.0] - cyrius 6.7.9, aligned to dhvani 2.3.0
+
+Toolchain `cyrius` 6.6.20 → **6.7.9**, cyrius's 6.7 language minor. No source change.
+
+Every dep moves to its release pinned to 6.7.9. dhvani 2.3.0 is dhvani's 6.7.9 release, and the
+deps jalwa shares with it — `abaco`, `sankoch`, `shravan`, `vani` — match it exactly. A minor
+rather than a patch because the toolchain crosses a language minor and four deps take minor steps
+of their own.
+
+### Dependencies
+
+| dep | was | now | pinned by |
+|---|---|---|---|
+| abaco | 2.4.13 | **2.5.0** | its 6.7.9 tag |
+| chitra | 1.0.4 | **1.1.3** | its newest 6.7.9 tag |
+| darshana | 1.2.1 | **1.3.0** | its 6.7.9 tag (the release that needs cyrius ≥ 6.7.2) |
+| dhvani | 2.2.7 | **2.3.0** | its 6.7.9 tag |
+| kashi | 1.1.1 | **1.2.0** | its 6.7.9 tag |
+| mishran | 0.5.7 | 0.5.7 | unchanged — its latest release (pins 6.6.2); there is no 6.7.9 tag |
+| rupa | 0.1.9 | **0.2.0** | its 6.7.9 tag |
+| sankoch | 2.8.1 | **2.8.3** | 6.7.9 stdlib snapshot (fold), = dhvani 2.3.0 |
+| setu | 0.8.14 | **0.9.0** | its 6.7.9 tag |
+| shravan | 2.8.2 | **2.9.0** | its 6.7.9 tag |
+| vani | 1.2.9 | **1.2.10** | 6.7.9 stdlib snapshot (fold), = dhvani 2.3.0 |
+
+The transitive deps that come in through dhvani follow its batch: hisab **3.4.0**, goonj **2.1.0**,
+naad **2.3.0**, svara **3.6.0**, nidhi **2.2.0**, ghurni **2.7.0**, garjan **2.6.0**, prani
+**2.1.0**, varna **2.5.0**, shabdakosh **3.1.0**, shabda **3.1.0**, and the snapshot folds
+sakshi **2.5.8**, patra **1.16.0**, yukti **2.3.16**.
+
+**sankoch stays on 2.8.3 although chitra asks for 2.8.7.** Every 6.7.9-pinned chitra (1.1.0 –
+1.1.3) declares sankoch 2.8.7, its `zlib` profile, and 2.8.4 – 2.8.7 all pin 6.7.10. jalwa's root
+`[deps.sankoch]` wins, and the resolver says so: `sankoch 2.8.7 (wanted by chitra) not used; 2.8.3
+(the root) resolved first`. chitra calls three sankoch functions — `crc32`, `crc32_init_table`,
+`zlib_decompress` — and all three have the same arity in 2.8.3 and 2.8.7. ⚠ What waits:
+**sankoch 2.8.6's DEFLATE hardening** (bounded work on long codes, five classes of invalid stream
+now rejected like zlib, inflate locking fixes). jalwa inflates embedded PNG covers from media
+files, so that arrives with the first pin whose snapshot carries it. 1.4.6 (sankoch 2.8.1) did
+not have it either, so nothing regresses.
+
+### `lib/` and `cyrius.lock`
+
+- `lib/` is the full 6.7.9 snapshot (113 files, byte-identical) plus 20 dep bundles, each
+  byte-identical to its tag's `dist/`. The five folds (vani, sakshi, patra, yukti, sankoch) are
+  also byte-identical to their tags. No stale file is left over, and none is missing.
+- `cyrius.lock` was regenerated from scratch with `rm cyrius.lock` → `cyrius lib sync --full` →
+  `cyrius deps`: 133 locked, 25 commit pins, `cyrius deps --verify` 133 / 0. That sequence ran
+  clean in one pass, unlike 1.4.6's.
+
+### 6.7 language audit
+
+6.7.x changes how some source means things, and some of those changes are silent:
+
+- **Unary `-` / `~` before a constant** (fixed in 6.7.9; wrong from 6.6.10 through 6.7.8, which
+  covers 1.4.6's 6.6.20): `-K + 10` was folded as if the minus were not there. `src/`, `tests/`
+  and the mishran bundle (a 6.6.2 release that 6.7.9 now compiles) have **no unary minus or `~`
+  at all**. jalwa writes `(0 - 1)`. So 1.4.6 was not affected, and 1.5.0 changes no value.
+- **Lone `!`** (a real operator since 6.7.3), **`>>>`**, the reserved words **`dyn`** and
+  **`do`**, and typed pointers / slices: none in `src/`, `tests/` or mishran.
+- Each check ran with strings and comments stripped, and the detector was confirmed to fire on a
+  planted sample (four constant-unary shapes, one non-constant, `!`, `~`, `>>>`, `dyn`).
+
+### Verified
+
+- `cyrius build` host **and** `--agnos`: both clean. Host binary 7,710,976 → 8,060,136 B; agnos
+  7,638,120 → 7,987,296 B.
+- `cyrius test`: **35/35** suites, **1,331** assertions, 0 failed.
+- The AGNOS binary carries 800×600 and the host 900×600, so the window-size `#ifdef` still holds.
+- `O_TRUNC`: a 3-track playlist rewritten as 1 track leaves exactly the short file (53 B).
+- `jalwa info` prints byte-identical output to 1.4.6 on all five audio fixtures. MCP
+  `serverInfo.version` reports `1.5.0`.
+- Symbol audit over all of `lib/`, 1.4.6 vs 1.5.0: 102 functions left and 18 changed arity. jalwa
+  references 186 lib functions; none left, none changed arity, and no jalwa function collides with
+  one. No lib constant or enum member jalwa references changed value.
+- **Changed bodies** among the lib functions jalwa calls: 11. Each was read:
+  - `chitra_image_{width,height,pixels,channels}`: the offset constants gained a `_CHITRA_` prefix
+    (chitra 1.1.2) and keep the values 0 / 8 / 16 / 24.
+  - `fncall1` / `fncall3` / `fncall4` (the engine's audio-backend seam): a CX-target arm only.
+  - `thread_create`: its TLS window is sized by `const _TLOCAL_MAX_SLOTS` (still 128).
+  - `tty_raw`: an internal rename.
+  - `patra_open`: WAL recovery moved into a shared helper that every locked statement and
+    `patra_begin` now repeat (patra 1.16.0). jalwa opens its library DB through it; `db.tcyr`
+    passes.
+  - `run`: matched by name only; jalwa never calls it.
+
+### Notes
+
+- **Correction to the 1.4.6 audit.** It matched `fn` but not `pub fn`, so it counted 162 called
+  lib functions and 48 arity changes. Re-run with `pub fn` it is 186 and 52. The finding is
+  unchanged: `f64_ge` was the only function that left, and none of jalwa's changed arity.
+- darshana 1.3.0 is the release the roadmap held back for the 6.7.2 floor. It is additive for
+  consumers.
+- chitra 1.1.2 / 1.1.3 prefix chitra's private globals and functions, so a consumer name can no
+  longer replace one of them.
+- Unchanged from 1.4.6: the `DH_SIZE` collision (yukti 24 / goonj 88, harmless; dhvani 2.3.0
+  records it as still open upstream), the duplicate-fn warnings inside upstream bundles, the
+  stdlib-leaf "refusing to overwrite" notes, and two TUI test builds warning
+  `undefined function 'jlw_widgets_render'` (their include set, not a dep).
+
 ## [1.4.6] - cyrius 6.6.20, aligned to dhvani 2.2.7
 
 Toolchain `cyrius` 6.6.3 → **6.6.20**. No source change.
