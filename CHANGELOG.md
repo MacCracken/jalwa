@@ -1,5 +1,132 @@
 # Changelog
 
+## [1.5.1] - cyrius 6.7.18, newest deps, dhvani held at 2.7.2
+
+Toolchain `cyrius` 6.7.9 → **6.7.18**. No source change.
+
+Every dependency moves to its newest release, each pinned to 6.7.18, except **dhvani, which is held at 2.7.2** (2.11.2 is current). The cause is a compiler limit, not an incompatibility; see the next section.
+
+### dhvani held at 2.7.2: the 512 `#derive` limit
+
+- **The error.** On 6.7.18 the newest set fails to build: `error: too many #derive structs in one file (max 512)`.
+- **What counts.** The compiler counts `#derive` registrations across the whole compile unit (entry file, stdlib and every dependency bundle), not per file. Each derived struct or enum counts once.
+- **Where they come from.**
+  - jalwa's `src/` has 46.
+  - dhvani's bundle brings its whole synthesis stack (garjan, naad, goonj, svara, varna, prani, …) in through its own `[deps.*]`, although jalwa calls none of it.
+  - dhvani 2.11.2 with those dependencies registers **478**, so the newest set totals **524**.
+- **Why 2.7.2.**
+  - dhvani 2.7.2 pins the same sibling tags as 2.11.2, so only dhvani's own code is older.
+  - Measured total: **510 registrations, 2 to spare**. 1.5.0 measured 456.
+  - Measured by adding synthetic `#derive` structs until the build failed; counting `#derive` lines in the source is off by one and misses `#ifdef` branches.
+  - dhvani 2.8.0 and later don't fit: 514 by count. 2.11.2 is the release that was built and seen to fail.
+- **What jalwa gives up.**
+  - dhvani 2.8.3's graphic-EQ fix, which restarts the bands when the EQ is switched back on. jalwa skips `dhvani_geq_process` while its EQ is off rather than switching dhvani's EQ off, so that fix may not reach it anyway (unverified).
+  - The 2.9–2.11 additions (MIDI, DoP, ambisonics, G.711), none of which jalwa calls.
+- **Gained from 2.3.3–2.7.2**, in the graphic-EQ path jalwa does call:
+  - a NaN or Inf no longer latches the filters for good;
+  - `set_band` no longer allocates on every change;
+  - non-finite filter designs pass audio through unchanged.
+- **Upstream:** filed as cyrius `docs/development/issues/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md`, with a repro and a proposed fix (grow the tables). The full account, and what to re-measure before the next bump, is in `docs/development/roadmap.md`, "Moving the cyrius pin to 6.7.18".
+- ⚠ **Two to spare.** Adding three `#derive` structs to `src/`, or a dhvani or sibling bump that adds some, breaks the build. Re-measure first.
+
+### Dependencies
+
+| dep | was | now | note |
+|---|---|---|---|
+| abaco | 2.5.0 | **2.8.0** | newest; dhvani 2.7.2 pins the same |
+| chitra | 1.1.3 | **1.4.1** | newest; decodes progressive JPEG since 1.4.0; declares sankoch 2.8.9 |
+| darshana | 1.3.0 | **1.7.0** | newest |
+| dhvani | 2.3.0 | **2.7.2** | **held**: 2.11.2 is newest (see above) |
+| kashi | 1.2.0 | **1.3.0** | newest |
+| mishran | 0.5.7 | 0.5.7 | unchanged: still its newest release |
+| rupa | 0.2.0 | **0.2.1** | newest |
+| sankoch | 2.8.3 | **2.8.9** | newest; the version 6.7.18's stdlib ships |
+| setu | 0.9.0 | **0.9.1** | newest |
+| shravan | 2.9.0 | **2.12.6** | newest |
+| vani | 1.2.10 | 1.2.10 | unchanged: still its newest release, and what 6.7.18's stdlib ships |
+
+The dependencies that come in through dhvani are each at their newest release:
+
+| hisab | goonj | naad | svara | nidhi | ghurni | garjan | prani | varna | shabdakosh | shabda |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 3.5.0 | 2.3.2 | 2.3.5 | 3.14.0 | 2.3.0 | 2.8.0 | 2.8.0 | 2.3.3 | 2.6.0 | 3.2.0 | 3.2.0 |
+
+The folds 6.7.18's stdlib ships are sakshi 2.5.10, patra 1.16.6 and yukti 2.3.18, plus bayan 1.11.1 from jalwa's stdlib list.
+
+**1.5.0's sankoch split is gone.** chitra 1.4.1 declares sankoch 2.8.9, the same as jalwa's root and 6.7.18's stdlib. So sankoch 2.8.6's DEFLATE hardening is now in, which matters because jalwa inflates PNG covers embedded in media files.
+
+### `lib/` and `cyrius.lock`
+
+- `lib/` is the full 6.7.18 snapshot (113 files, byte-identical) plus 20 dependency bundles, each byte-identical to its tag.
+- The five folds (vani, sakshi, patra, yukti, sankoch) also match their tags. Nothing stale, nothing missing.
+- `cyrius.lock` was regenerated from scratch (`rm cyrius.lock`, `cyrius lib sync --full`, `cyrius deps`): 133 locked, 26 commit pins, `cyrius deps --verify` 133 / 0.
+- Two new resolver notes, both harmless:
+  - shravan's `bayan-json` profile is not vendored, because jalwa's stdlib `bayan` provides it (both 1.11.1).
+  - nidhi asks for shravan 2.12.4, and the root's 2.12.6 is used.
+
+### 6.7.10 – 6.7.18 language audit
+
+I read the 6.7.10–6.7.18 changelogs for changes that alter what existing source means, or newly refuse it, and grepped `src/`, `tests/` and the bundles for each shape. Nothing in jalwa is affected:
+
+- **A value builtin as a whole statement is now an error:** `load8(p);`, the scalar `f64_*` builtins, `bitget` and others. None in jalwa or the bundles.
+- **Separators:** enum members now need `,` or `;`, and struct fields `;`. All of jalwa's already have them.
+- **Global redeclaration** now warns on conflicting values, and an int/bool type clash is refused. jalwa's duplicate globals are still split by `#ifdef` or by which file `main.cyr` includes. The window sizes (below) confirm it.
+- **Constant global initializers** are now baked into the binary instead of stored at startup. No jalwa global is set by a call before `main`.
+- **Directive lines:** `include`, `#assert` and `use` must end cleanly. All of jalwa's do.
+- **Top-level `return`** is now refused. jalwa has none.
+- **No new reserved words**; the builtin table is identical to 6.7.9's.
+
+### Verified
+
+- **Builds.** `cyrius build` host **and** `--agnos` are both clean.
+  - Host: 8,060,136 → 11,197,280 B. AGNOS: 7,987,296 → 11,128,640 B.
+  - Most of the growth is unreachable code from the larger dependency bundles: unreachable functions went from 6.1 MB to 8.7 MB (the build's own note). `CYRIUS_DCE` stays off, as before.
+- **Tests.** `cyrius test`: **35/35** suites, **1,331** assertions, 0 failed.
+- **Window sizes.** The AGNOS binary carries 800×600 and the host 900×600.
+- **O_TRUNC.** A 3-track playlist rewritten as 1 track leaves exactly the short file (53 B).
+- **Output.** `jalwa info` prints byte-identical output to 1.5.0 on all five audio fixtures. MCP `serverInfo.version` reports `1.5.1`.
+- **Symbol audit, 1.5.0 → 1.5.1, over all of `lib/`.**
+  - Across the library, 227 functions were removed and 83 changed parameter count.
+  - jalwa references 186 library functions. None was removed, none changed parameter count, and no jalwa function collides with one.
+  - None of the 26 library constants jalwa references changed value.
+- **Changed bodies among the library functions jalwa calls: 33.** All were read; the five large ones were checked against their changelogs.
+  - **Guards and NaN checks:**
+    - `dhvani_gs_new` and `dhvani_gs_smooth` skip NaN/Inf input;
+    - `dhvani_buffer_*` refuse negative sizes;
+    - `patra_bind_text` refuses a negative length;
+    - `patra_result_*` return 0 on a bad row/column;
+    - `tty_isatty` / `tty_cooked` add AGNOS console paths.
+  - **Refactors:**
+    - `file_open` now uses `strlen`;
+    - `file_read_all` and `getenv` loops rewritten;
+    - `vec_*` abort through one helper;
+    - `chitra_image_decode` moved into a helper with the same per-format dispatch.
+  - **Other targets only:** `alloc`, `alloc_init` and `sleep_ms` change for the cx target; on Linux they are unchanged.
+  - **Return values jalwa ignores:** `args_init` now returns a negative errno on failure (jalwa never reads its return), and `patra_close` returns an error code (jalwa never calls it).
+  - **`thread_create`** claims a per-thread TLS slot, part of 6.7.18's thread-local fix.
+  - **patra 1.16.6:**
+    - `patra_exec` / `patra_exec_prepared` track the transaction so a failed commit rolls back;
+    - `patra_init` returns an error when its allocations fail;
+    - `patra_open` refuses to run before `patra_init` and handles out-of-memory. A header that fails verification for any reason other than its magic is now judged after the file lock is taken rather than up front; a corrupt header is still refused.
+    - jalwa initialises before opening and already returns 0 when `patra_open` fails. `db.tcyr` passes.
+  - **shravan 2.9.x–2.12.x:**
+    - `tag_read_id3v2` now inflates compressed frames and undoes unsynchronisation, where before compressed frames came back as garbage text;
+    - `flac_decode` gets a range-seek fix;
+    - `wav_decode` runs about 80% faster;
+    - `mp3_parse_frame_header` accepts free-format streams.
+  - **shravan's `f64_to_i16`** now rounds and scales by 32768. Only shravan's `wav_encode` calls it, and jalwa never does, so no output changes. jalwa converts samples with its own `jlw_audio_f64_to_i16`.
+
+### Notes
+
+- **Warnings that went away upstream:**
+  - the `DH_SIZE` collision (goonj 2.3.2 no longer uses yukti's 24);
+  - prani's duplicate `DcBlocker_*` functions (garjan renamed its struct `GarjanDcBlocker`);
+  - shravan's duplicate `silk_bwexpander_32` / `silk_div32_varq` (shravan 2.12.x). The one duplicate left is `detect_format` (sankoch / shravan), which jalwa does not call;
+  - most `#inline ignored` warnings (52 → 5).
+- **New:** one upstream `#must_use result of 'dh_str_feed' is discarded` inside dhvani.
+- **Unchanged:** the stdlib-leaf "refusing to overwrite" notes for vani, sakshi, patra and yukti, and the two TUI test builds that warn `undefined function 'jlw_widgets_render'` (caused by their include set, not a dependency).
+- `src/gui/art_cache.cyr`'s comment "PNG / baseline-JPEG only" is now conservative: chitra 1.4 also decodes progressive JPEG.
+
 ## [1.5.0] - cyrius 6.7.9, aligned to dhvani 2.3.0
 
 Toolchain `cyrius` 6.6.20 → **6.7.9**, cyrius's 6.7 language minor. No source change.

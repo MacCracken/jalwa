@@ -4,7 +4,7 @@ version = "${file:VERSION}"
 description = "jalwa — AI-native media player for AGNOS. Cyrius port of a 15,355-line Rust workspace (rust-old/)."
 license = "GPL-3.0-only"
 language = "cyrius"
-cyrius = "6.7.9"
+cyrius = "6.7.18"
 
 [build]
 entry = "src/main.cyr"
@@ -42,7 +42,7 @@ modules = ["dist/mishran.cyr"]
 # still declares `net` + `result`, and jalwa declares all three itself.
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.9.0"
+tag = "0.9.1"
 modules = ["dist/setu.cyr"]
 
 # rupa — the shared desktop theme-token core (MUDRA / SHANTA). jalwa keeps its own
@@ -51,47 +51,51 @@ modules = ["dist/setu.cyr"]
 # every other app. Only the SYSTEM branch of gui/theme.cyr reads rupa_theme_*.
 [deps.rupa]
 git = "https://github.com/MacCracken/rupa.git"
-tag = "0.2.0"
+tag = "0.2.1"
 modules = ["dist/rupa.cyr"]
 
+# ⚠ dhvani is HELD at 2.7.2 (newest is 2.11.2) by cycc's 512-per-compile-unit `#derive` cap.
+# dhvani's bundle pulls its whole synthesis stack (garjan, naad, goonj, svara, varna, prani, …)
+# through its own [deps.*], although jalwa calls none of it. 2.7.2 + those deps + jalwa's 46 =
+# 510 registrations (measured), 2 to spare; 2.11.2 comes to 524 and fails. 2.7.2 pins the same
+# sibling tags as 2.11.2, so only dhvani's own code is behind. Re-measure before any bump, and
+# before adding `#derive` structs to src/ (roadmap.md, "Moving the cyrius pin to 6.7.18").
+# Upstream: cyrius docs/development/issues/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md
 [deps.dhvani]
 git = "https://github.com/MacCracken/dhvani.git"
-tag = "2.3.0"
+tag = "2.7.2"
 modules = ["dist/dhvani.cyr"]
 
 [deps.abaco]
 git = "https://github.com/MacCracken/abaco.git"
-tag = "2.5.0"
+tag = "2.8.0"
 modules = ["dist/abaco.cyr"]
 
 [deps.darshana]
 git = "https://github.com/MacCracken/darshana.git"
-tag = "1.3.0"
+tag = "1.7.0"
 modules = ["dist/darshana.cyr"]
 
 # sankoch before shravan (shravan depends on sankoch). Audio codecs (decode/probe/
 # tags) go through shravan -- tarang is video-only.
 [deps.sankoch]
 git = "https://github.com/MacCracken/sankoch.git"
-tag = "2.8.3"
+tag = "2.8.9"
 modules = ["dist/sankoch.cyr"]
 
 [deps.shravan]
 git = "https://github.com/MacCracken/shravan.git"
-tag = "2.9.0"
+tag = "2.12.6"
 modules = ["dist/shravan.cyr"]
 
 # chitra — pure-Cyrius CPU image decoder (PNG + baseline JPEG -> RGBA8). Powers real
 # album-art blit (src/gui/raster.cyr). Stdlib-stripped: calls sankoch's crc32/zlib_decompress,
 # so it MUST resolve after [deps.sankoch] (dep order = concat order).
-# ⚠ chitra 1.1.x declares sankoch 2.8.7 (its `zlib` profile, a 6.7.10-pinned tag). jalwa's root
-# [deps.sankoch] wins ("sankoch 2.8.7 (wanted by chitra) not used"), so chitra links the
-# snapshot's sankoch. Its three calls (crc32, crc32_init_table, zlib_decompress) keep the same
-# arity in both. sankoch 2.8.6's DEFLATE hardening arrives with the first pin whose snapshot
-# carries it.
+# chitra 1.4.x declares sankoch 2.8.9, the same tag as jalwa's root [deps.sankoch] and the 6.7.18
+# snapshot's fold, so 1.5.0's 2.8.3-vs-2.8.7 split is gone (2.8.6's DEFLATE hardening included).
 [deps.chitra]
 git = "https://github.com/MacCracken/chitra.git"
-tag = "1.1.3"
+tag = "1.4.1"
 modules = ["dist/chitra.cyr"]
 
 # vani = ALSA/agnos audio OUTPUT (playback sink). Audio pipeline:
@@ -105,5 +109,5 @@ modules = ["dist/vani.cyr"]
 # Provides kashi_glyph_row(font_id, ch, row) for the GUI CPU rasterizer (src/gui/raster.cyr).
 [deps.kashi]
 git = "https://github.com/MacCracken/kashi.git"
-tag = "1.2.0"
+tag = "1.3.0"
 modules = ["src/font_data.cyr"]

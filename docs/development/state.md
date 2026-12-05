@@ -5,16 +5,16 @@
 
 ## Version
 
-**1.5.0** (2026-12-04) — cyrius 6.7.9 (the 6.7 language minor) and every dep at its 6.7.9
-release, aligned to dhvani 2.3.0. Rust → Cyrius port complete at **1.0.0** (2026-07-10); scaffolded
+**1.5.1** (2026-12-04) — cyrius 6.7.18 and every dep at its newest release, except dhvani,
+which is held at 2.7.2 by cycc's 512 `#derive` limit (see Toolchain). Rust → Cyrius port complete at **1.0.0** (2026-07-10); scaffolded
 2026-07-09 via `cyrius port`.
 
 ## Toolchain
 
-- **Cyrius pin**: `6.7.9` (in `cyrius.cyml [package].cyrius`). `lib/` = the full 6.7.9 snapshot
+- **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`). `lib/` = the full 6.7.18 snapshot
   (113 files, byte-identical) + 20 dep bundles (byte-identical to their tags). `cyrius.lock`: 133
-  locked, 25 commit pins, `--verify` clean.
-- **Pin-move sequence** (clean in one pass at 1.5.0): bump `[package].cyrius` + the tags →
+  locked, 26 commit pins, `--verify` clean.
+- **Pin-move sequence** (clean in one pass at 1.5.0 and 1.5.1): bump `[package].cyrius` + the tags →
   `rm cyrius.lock` → `cyrius lib sync --full` → `cyrius deps` → `cyrius deps --verify`. Without
   `--full`, `lib sync` rewrites only the declared `[deps].stdlib` subset and undeclared leaves keep
   the old pin's content (41 did until 1.4.6). `cyrius deps --relock` over an old lock keeps the
@@ -22,7 +22,16 @@ release, aligned to dhvani 2.3.0. Rust → Cyrius port complete at **1.0.0** (20
 - **6.7 language audit** (repeat on any pin crossing a language change): with strings and comments
   stripped, `src/`, `tests/` and mishran's 6.6.2 bundle have no unary `-` / `~` (the 6.6.10 – 6.7.8
   constant-fold bug), no lone `!`, no `>>>`, no `dyn` / `do` names, and no typed pointers or slices.
-  jalwa writes `(0 - 1)`, never unary minus.
+  jalwa writes `(0 - 1)`, never unary minus. 1.5.1 repeated the audit for 6.7.10 – 6.7.18
+  (value builtins as statements, enum and struct separators, redeclaration warnings, baked constant
+  initializers, directive-line tails, top-level `return`); nothing in jalwa is affected.
+- ⚠ **`#derive` headroom: 510 of 512 (2 to spare).** cycc allows 512 `#derive` registrations per
+  compile unit, counted across the entry, the stdlib and every bundle. jalwa's `src/` has 46.
+  dhvani's bundle brings its whole synthesis stack, which jalwa never calls. dhvani 2.7.2's set,
+  pinned in 1.5.1, plus jalwa measures 510; dhvani 2.11.2's would be 524, which fails. 1.5.0 measured
+  456. Re-measure before adding `#derive` structs or bumping dhvani or a sibling: add synthetic structs
+  until the build fails. Details and the filed cyrius issue are in
+  [roadmap.md](roadmap.md#moving-the-cyrius-pin-to-6718-151).
 
 ## Source / oracle
 
@@ -51,31 +60,30 @@ Backlogged (post-v1, priority order in [`roadmap.md`](roadmap.md)): **P1 video**
 - **Adversarial correctness review (2026-07-10)** of the audio/threading/parsing code fixed 5 confirmed bugs: (high) `open()` while PLAYING orphaned the decode thread + spawned a second — restored rust-old's `open()→stop()`; (med) MP3 frame-probe `foff<n`→`foff+4<=n` (3-byte over-read); (low) tools/call tool-name now a depth-aware top-level scan (nested `arguments.name` can't shadow it); (low) JSON string scans made escape-aware; (low) `jalwa_recommend` now honors `max`. `main`: assembly builds & runs (2.33MB); `jalwa scan`/`play`/`info`/`mcp` end-to-end smoke-tested (`info` shows real Format/Duration/Codec/tags; `play` decodes real audio, falls back cleanly when no ALSA device); `poll(2)` verified on agnos.
 - **Adversarial GUI review (2026-07-10)** of the new draw+raster layer (5-dimension fan-out, 3-skeptic verify per finding) fixed 5 confirmed / rejected 5 false-positives: (med) `jlw_gui__utf8_at` over-read past NUL on a truncated 3/4-byte lead — now validates each continuation byte before loading the next; (med) library view drew a blank panel when empty — restored rust-old's "Library is empty…" / "No matches"; (low) `now_playing`/`queue` empty states dropped rust-old's 2nd guidance line; (low) `key_to_action` was missing `a`=enqueue / `d`=remove. All 4 have regression tests.
 
-> ✅ **Toolchain drift is CLOSED** (since 1.4.4; at 1.5.0 pin and cycc are both 6.7.9, `lib/` re-vendored). ⛔ The
+> ✅ **Toolchain drift is CLOSED** (since 1.4.4; at 1.5.1 pin and cycc are both 6.7.18, `lib/` re-vendored). ⛔ The
 > earlier "benign; bump when convenient" reading of this drift was wrong and cost a red tree: cyrius
 > 6.5.x made `f64_round` a **compiler builtin** and vendored abaco 2.3.3 defined `fn f64_round(x)`, so
 > **0 of 35 suites compiled** until abaco 2.4.5 (which renames it `f64_round_half_away`). A pin-drift
 > warning reads identically whether the snapshot is stale or unbuildable — treat drift as unknown-state.
 > ✅ The `duplicate fn 'detect_format'` and abaco `ERR_INVALID`/`MAX_TOKENS` warnings are **gone** at
-> the current dep set. ⚠ One benign pair remains: shravan (2.8.0 through 2.9.0) ships two definitions each of
-> `silk_bwexpander_32` / `silk_div32_varq` (last wins). Verified semantically equivalent — the winning
-> copy only avoids mutating its `chirp_Q16` parameter — and jalwa reaches neither (its Opus/SILK path
-> is deliberately excluded, `src/playback/audio.cyr:48`). `detect_format` (sankoch/shravan) and
-> `DcBlocker_*` (garjan/prani) duplicates are back in the transitive set; jalwa calls neither.
-> ⚠ `DH_SIZE` is defined by yukti (24) and goonj (88); goonj's wins. Both use it only as an
-> `alloc()` size, so yukti's DeviceHealth is over-allocated, which is harmless.
+> the current dep set. At 1.5.1 the shravan `silk_*` pair, the garjan/prani `DcBlocker_*` duplicates
+> and the yukti/goonj `DH_SIZE` collision are also **gone** (shravan 2.12.x; garjan renamed its struct
+> `GarjanDcBlocker`; goonj stopped using `DH_SIZE`). One benign duplicate remains: `detect_format`
+> (sankoch/shravan), which jalwa does not call.
 - Per-module `.tcyr` suites land with each ported module, cross-checked against `rust-old/` `#[test]` blocks.
 
 ## Dependencies
 
 - **stdlib** (via `cyrius lib sync`): string, fmt, alloc, vec, str, syscalls, io, args, assert, math, random, chrono, patra, fs, yukti, hashmap, tagged, process, **ganita, thread, fnptr, bayan** (last 4 added for shravan)
-- **dist repos** (`[deps.X]` via `cyrius deps`) — all 11 at their release pinned to cyrius 6.7.9
-  (mishran has none, so it stays on its latest), **133 deps locked**: **mishran 0.5.7 · setu 0.9.0 ·
-  rupa 0.2.0 · dhvani 2.3.0 · abaco 2.5.0 · darshana 1.3.0 · sankoch 2.8.3 · shravan 2.9.0 ·
-  chitra 1.1.3 · vani 1.2.10 · kashi 1.2.0** ✅ (abaco/sankoch/shravan/vani = dhvani 2.3.0's pins)
-  - ⚠ chitra 1.1.x declares sankoch **2.8.7** (`zlib` profile, pinned 6.7.10); jalwa's root sankoch
-    2.8.3 wins. Same arity on chitra's 3 calls. sankoch 2.8.6's DEFLATE hardening (jalwa inflates
-    untrusted embedded PNG covers) arrives with the first pin whose snapshot carries it.
+- **dist repos** (`[deps.X]` via `cyrius deps`) — all 11 at their newest release **except dhvani, held at
+  2.7.2**. Each pins cyrius 6.7.18, apart from mishran 0.5.7, whose newest release pins 6.6.2. **133 deps locked**: **mishran 0.5.7 · setu 0.9.1 · rupa 0.2.1 · dhvani 2.7.2 ·
+  abaco 2.8.0 · darshana 1.7.0 · sankoch 2.8.9 · shravan 2.12.6 · chitra 1.4.1 · vani 1.2.10 ·
+  kashi 1.3.0** ✅ (dhvani 2.7.2 pins the same sibling tags as the newest, 2.11.2)
+  - ⚠ **dhvani is held at 2.7.2** by the `#derive` limit (see Toolchain). It gives up 2.8.3's
+    graphic-EQ restart-on-re-enable fix (which may not reach jalwa: it skips `dhvani_geq_process`
+    while its EQ is off) and 2.9–2.11's MIDI/DoP/ambisonics/G.711, none of which jalwa calls.
+  - chitra 1.4.1 declares sankoch 2.8.9, the same as the root and the snapshot, so 1.5.0's
+    2.8.3-vs-2.8.7 split is gone and sankoch 2.8.6's DEFLATE hardening is in.
   (dep order matters: sankoch before shravan and chitra, which call into it). ai-hwaccel / bote /
   dhancha remain unwired. vani needs stdlib freelist/sakshi/atomic/sync/thread_local (declared).
   - **kashi stays on the freestanding core** (`modules = ["src/font_data.cyr"]`), NOT the `dist/`
@@ -98,6 +106,12 @@ Backlogged (post-v1, priority order in [`roadmap.md`](roadmap.md)): **P1 video**
     **At 1.5.0**: 102 fns left and 18 changed arity, and none is one jalwa references. No referenced
     lib constant changed value. 11 called fns changed body, all read: renames, a CX-only
     `fncall` arm, and patra 1.16.0 repeating WAL recovery on every locked statement.
+    **At 1.5.1**: 227 fns left and 83 changed arity, and none is one jalwa references. No referenced
+    lib constant changed value. 33 called fns changed body. All were read, and the five large ones
+    were checked against their changelogs: input guards, refactors, CX-only arms, patra 1.16.6's
+    transaction tracking and init/open checks, and shravan's ID3v2 / FLAC / WAV fixes. The one
+    numeric change, shravan's `f64_to_i16` rounding, is reached only from `wav_encode`, which
+    jalwa never calls.
   - note: the MCP server needs NO dep — the JSON-RPC loop is hand-rolled in pure Cyrius (rust-old used bote only for the ToolDef *types*, hand-rolling the loop itself)
 - **Audio stack (unblocked)**: **shravan** (codecs: decode/probe/tags), **dhvani** (DSP), **vani** (output) — audio is NOT tarang-gated.
 - **Blocked (still Rust) — VIDEO ONLY**: **tarang** (video decode/encode), **aethersafta** (video surface). Audio needs neither.

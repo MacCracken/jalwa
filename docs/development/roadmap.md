@@ -241,3 +241,62 @@ bundle declares private constants with `const` (cyrius 6.7.2), so under a 6.6.x 
 darshana ≥ 1.3.0 bundle fails to compile (`expected '=', got identifier` — measured under
 6.6.20 and 6.7.1; 1.2.1's bundle compiles under both, and 1.4.6 shipped it). darshana 1.3.0 is
 tested on 6.7.9.
+
+## Moving the cyrius pin to 6.7.18 (1.5.1)
+
+✅ **Done in 1.5.1, with dhvani held at 2.7.2** (2026-12-04). The pin is `cyrius = "6.7.18"` and every other dependency is at its newest release. The fallback described below is what shipped; see the 1.5.1 CHANGELOG entry.
+
+⏸ **Still open: dhvani ≥ 2.8.0.** It waits on the cyrius limit below, or on dhvani letting consumers skip its synthesis dependencies.
+
+**The blocker: cycc's 512 `#derive` limit.**
+
+- cyrius 6.7.18 refuses a compile unit's 513th `#derive` registration (`too many #derive structs in one file (max 512)`).
+- The counter spans the whole unit: the entry file, the stdlib prepend and every dep bundle. Each derived struct or enum counts once.
+- jalwa's own `src/` has 46.
+- dhvani's bundle brings its entire synthesis stack (garjan, naad, goonj, svara, varna, prani, …) through its `[deps.*]`, although jalwa calls none of it. dhvani 2.11.2 and its deps register **478**.
+- So jalwa at the newest tags comes to **524** and the host build fails.
+- jalwa 1.5.0 measures 456 (56 to spare).
+
+Filed upstream: cyrius `docs/development/issues/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md`.
+
+**What was checked, ready for when it clears.** The attempt used:
+
+| dep | setu | rupa | dhvani | abaco | darshana | sankoch | shravan | chitra | vani | kashi | mishran |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| tag | 0.9.1 | 0.2.1 | 2.11.2 | 2.8.0 | 1.7.0 | 2.8.9 | 2.12.6 | 1.4.1 | 1.2.10 | 1.3.0 | 0.5.7 |
+
+Each of these pins 6.7.18 and matches dhvani 2.11.2's own set; mishran has no newer release.
+
+- **`lib/` and the lock.** The clean sequence resolved in one pass: 26 deps, 133 locked, `--verify` 133/0. `lib/` was byte-identical to the snapshot (113 files) and the bundles to their tags.
+- **New notes from `cyrius deps`, both harmless:**
+  - shravan's `bayan-json` profile is served by jalwa's stdlib `bayan`. Both are 1.11.1.
+  - nidhi asks for shravan 2.12.4; the root's 2.12.6 is used.
+- **6.7.10–6.7.18 language audit: nothing in jalwa's `src/` or `tests/` is affected.** It covered:
+  - value builtins as statements, now an error;
+  - enum and struct separators;
+  - global-redeclaration warnings;
+  - constant initializers baked into the image;
+  - directive-line tails;
+  - top-level `return`;
+  - new reserved words (none).
+
+**The fallback, which 1.5.1 shipped: hold only dhvani, at 2.7.2.**
+
+- dhvani 2.7.2 pins the same deps as 2.11.2, so everything else stays at its newest tag.
+- Checked in a scratch copy on 2026-12-04, all passing:
+  - host and `--agnos` both build;
+  - 35/35 suites, 1331 assertions;
+  - the window sizes hold (800 AGNOS, 900 host);
+  - `jalwa info` prints what 1.5.0 prints on all five fixtures.
+- It measures **510 registrations: 2 to spare.** Three new derived structs in jalwa, or a dhvani patch that adds some, breaks it again.
+- It gives up dhvani 2.8.3's graphic-EQ "restart bands on re-enable" fix and the 2.9–2.11 features (MIDI, DoP, ambisonics, G.711), none of which jalwa calls. The 2.8.3 fix may not reach jalwa anyway: jalwa skips `dhvani_geq_process` while its EQ is off rather than toggling dhvani's enabled flag (not verified).
+- dhvani 2.8.0 onward does not fit, by count.
+- 2.3.1 also fits, but needs abaco 2.7.0, because abaco 2.8.0 and naad 2.3.3 define `power_spectrum` with different parameter counts. It is strictly worse.
+
+**When it clears (dhvani to its newest):**
+- bump dhvani's tag, and the pin if the fix needs a newer cyrius;
+- `rm cyrius.lock`, `cyrius lib sync --full`, `cyrius deps`, `cyrius deps --verify`;
+- build host and `--agnos`, and run the suites;
+- re-check the window width (800/900), the O_TRUNC round-trip and `jalwa info`.
+
+The headroom is worth re-measuring at every dhvani bump. Add synthetic `#derive(accessors)` structs to `src/main.cyr` in a scratch copy and binary-search the largest number that still builds. Counting `#derive` lines in the source is off by one and misses `#ifdef` branches.

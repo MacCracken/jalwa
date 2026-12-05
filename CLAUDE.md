@@ -69,7 +69,9 @@ cyrius test tests/error.tcyr             # run one suite (bare `cyrius test` run
 - Build with `cyrius build` (the manifest auto-resolves deps), not raw `cat | cc5`.
 - Source files only need project includes — stdlib auto-resolves from `cyrius.cyml`.
 - `.cyr` files never `include` each other — the entry file / `[lib].modules` imposes order.
-- `var buf[N]` = N **bytes**, not N entries.
+- A bare `var buf[N]` is scope-dependent: N **bytes** inside a fn, but N **i64 slots** (N × 8 bytes)
+  at top level. Say what you mean with a typed array — `var b: u8[N]` (N bytes) or `var a: i64[N]`
+  (N slots) — which sizes the same in either scope.
 - **Prefix every symbol** `jlw_…`/`Jlw…`/`JLW_…` (flat namespace shared with sibling dist bundles).
 
 ## Toolchain concurrency
