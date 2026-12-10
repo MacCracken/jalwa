@@ -21,7 +21,7 @@ stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "ass
 # (msh_router_pump_nb + the transport sched_yield backoffs + the flow-control latch).
 [deps.mishran]
 git = "https://github.com/MacCracken/mishran.git"
-tag = "0.5.7"
+tag = "0.5.8"
 modules = ["dist/mishran.cyr"]
 
 # setu — the AGNOS native display protocol. jalwa's agnos GUI backend

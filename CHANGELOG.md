@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.2] - 2026-12-10 - mishran 0.5.8
+
+**mishran 0.5.7 → 0.5.8**, its toolchain-pin release onto cyrius 6.7.18, so every dependency now pins
+6.7.18. No source change; mishran's code is unchanged too. Only `lib/mishran.cyr` and its two
+`cyrius.lock` rows move.
+
+Checks, before → after: host build OK → OK (11,197,280 B both times, the same 18 warnings); `--agnos`
+build OK → OK; `cyrius test` 35 suites, 1,331 assertions → the same; fuzz 1 → 1.
+
 ## [1.5.1] - cyrius 6.7.18, newest deps, dhvani held at 2.7.2
 
 Toolchain `cyrius` 6.7.9 → **6.7.18**. No source change.

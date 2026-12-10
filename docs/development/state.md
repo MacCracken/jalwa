@@ -5,7 +5,7 @@
 
 ## Version
 
-**1.5.1** (2026-12-04) — cyrius 6.7.18 and every dep at its newest release, except dhvani,
+**1.5.2** (2026-12-10) — mishran 0.5.8, no source change. **1.5.1** (2026-12-04) — cyrius 6.7.18 and every dep at its newest release, except dhvani,
 which is held at 2.7.2 by cycc's 512 `#derive` limit (see Toolchain). Rust → Cyrius port complete at **1.0.0** (2026-07-10); scaffolded
 2026-07-09 via `cyrius port`.
 
@@ -76,7 +76,7 @@ Backlogged (post-v1, priority order in [`roadmap.md`](roadmap.md)): **P1 video**
 
 - **stdlib** (via `cyrius lib sync`): string, fmt, alloc, vec, str, syscalls, io, args, assert, math, random, chrono, patra, fs, yukti, hashmap, tagged, process, **ganita, thread, fnptr, bayan** (last 4 added for shravan)
 - **dist repos** (`[deps.X]` via `cyrius deps`) — all 11 at their newest release **except dhvani, held at
-  2.7.2**. Each pins cyrius 6.7.18, apart from mishran 0.5.7, whose newest release pins 6.6.2. **133 deps locked**: **mishran 0.5.7 · setu 0.9.1 · rupa 0.2.1 · dhvani 2.7.2 ·
+  2.7.2**. Each pins cyrius 6.7.18. **133 deps locked**: **mishran 0.5.8 · setu 0.9.1 · rupa 0.2.1 · dhvani 2.7.2 ·
   abaco 2.8.0 · darshana 1.7.0 · sankoch 2.8.9 · shravan 2.12.6 · chitra 1.4.1 · vani 1.2.10 ·
   kashi 1.3.0** ✅ (dhvani 2.7.2 pins the same sibling tags as the newest, 2.11.2)
   - ⚠ **dhvani is held at 2.7.2** by the `#derive` limit (see Toolchain). It gives up 2.8.3's
