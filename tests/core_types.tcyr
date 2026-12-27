@@ -252,4 +252,4 @@ assert_streq(jlw_playlist_name(pl8), "Favorites", "name");
 assert_eq(jlw_playlist_is_empty(pl8), 1, "empty");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

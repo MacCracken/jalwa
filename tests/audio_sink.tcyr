@@ -1,0 +1,496 @@
+# audio_sink.tcyr -- where src/playback/audio.cyr sends its samples: a device of its own, or
+# the mishran mixer. A stand-in replaces vani's device calls, so no sound card is needed: it
+# counts the frames and keeps the samples. The mixer is mishran's own server, on a thread of
+# this process and over the same stand-in; the port is not mishrand's, so a real one is left
+# alone. The build warns that audio_* and msh_client_drain are defined twice, which is the
+# point: the last one counts.
+
+include "src/error.cyr"
+include "src/core/types.cyr"
+include "src/core/db.cyr"
+include "src/core/scanner.cyr"
+include "src/playback/dsp.cyr"
+include "src/playback/audio.cyr"
+
+# ---- the stand-in device ----
+var DEV_MAX = 262144;       # samples kept
+var dev_pcm = 0;            # S16, interleaved
+var dev_samples = 0;
+var dev_open = 0;           # opened minus closed
+var dev_opened = 0;
+var dev_drained = 0;
+var dev_rate = 0;
+var dev_channels = 0;
+var dev_refuses = 0;        # 1 = it takes no parameters, 2 = 48 kHz stereo only, as agnos's
+var dev_drops = 0;
+var dev_prepares = 0;
+var dev_paced = 0;          # 1 = a write lasts as long as it sounds, as a card's does
+var dev_trouble = 0;        # what the next `dev_troubles` writes answer
+var dev_troubles = 0;
+var dev_limps = 0;          # 1 = every other write answers dev_trouble
+
+fn audio_open_playback(card, device): i64 { dev_open = dev_open + 1; dev_opened = dev_opened + 1; return 4096; }
+fn audio_set_params(dev, rate, channels, bit_depth): i64 {
+    if (dev_refuses == 1) { return 0 - 22; }
+    if (dev_refuses == 2 && (rate != 48000 || channels != 2)) { return 0 - 1; }
+    dev_rate = rate;
+    dev_channels = channels;
+    return 0;
+}
+fn audio_prepare(dev): i64 { dev_prepares = dev_prepares + 1; return 0; }
+fn audio_drop(dev): i64 { dev_drops = dev_drops + 1; return 0; }
+fn audio_drain(dev): i64 { dev_drained = dev_drained + 1; return 0; }
+fn audio_close(dev): i64 { dev_open = dev_open - 1; return 0; }
+fn audio_write(dev, buf, frames): i64 {
+    if (dev_troubles > 0) { dev_troubles = dev_troubles - 1; return dev_trouble; }
+    if (dev_limps > 0) {
+        dev_limps = 3 - dev_limps;
+        if (dev_limps == 2) { return dev_trouble; }
+    }
+    var n = frames * dev_channels;
+    if (dev_samples + n <= DEV_MAX) { memcpy(dev_pcm + dev_samples * 2, buf, n * 2); }
+    dev_samples = dev_samples + n;
+    if (dev_paced == 1) { sleep_ms(frames * 1000 / dev_rate); }
+    return frames;
+}
+fn dev_reset(): i64 {
+    dev_samples = 0;
+    dev_open = 0;
+    dev_opened = 0;
+    dev_drained = 0;
+    dev_drops = 0;
+    dev_prepares = 0;
+    return 0;
+}
+
+# mishran's own msh_client_drain, word for word, with a count of its calls
+var drains = 0;
+fn msh_client_drain(c): i64 {
+    drains = drains + 1;
+    var m = load64(c + MSH_CL_MSG);
+    if (msh_client_wait_ack(c) < 0) { return 0 - 6; }
+    msh_msg_set(m, MSH_DRAIN, 0);
+    if (msh_send_buf(load64(c + MSH_CL_FD), m, load64(c + MSH_CL_WBUF)) < 0) { return 0 - 7; }
+    store64(c + MSH_CL_INFLIGHT, 1);
+    return msh_client_wait_ack(c);
+}
+
+# ---- fd 1 and fd 2 into files, to see who writes where ----
+var OUT1 = "/tmp/jalwa_audio_sink.out";
+var OUT2 = "/tmp/jalwa_audio_sink.err";
+var keep1 = 0;
+var keep2 = 0;
+fn redirect(): i64 {
+    keep1 = sys_dup(1);
+    keep2 = sys_dup(2);
+    var a = file_open(OUT1, 577, 420);
+    var b = file_open(OUT2, 577, 420);
+    sys_dup2(a, 1);
+    sys_dup2(b, 2);
+    sys_close(a);
+    sys_close(b);
+    return 0;
+}
+fn restore(): i64 {
+    sys_dup2(keep1, 1);
+    sys_dup2(keep2, 2);
+    sys_close(keep1);
+    sys_close(keep2);
+    return 0;
+}
+fn wrote(path): i64 { return jlw_file_size(path); }
+
+# ---- the mixer ----
+var server = 0;
+var serving = 0;
+fn serve(arg): i64 {
+    while (serving == 1) { msh_server_tick(server); }
+    return 0;
+}
+
+# the S16 samples that `path` decodes to at full volume
+fn pcm_of(path): i64 {
+    var v = decode_result_samples(jlw_audio_decode(path));
+    var out = alloc(vec_len(v) * 2);
+    jlw_audio_f64_to_i16(v, 0, vec_len(v), 1.0, out);
+    return out;
+}
+# stereo frames from the first that is not silent to the last
+fn sounding(): i64 {
+    var first = 0 - 1;
+    var last = 0 - 1;
+    var n = dev_samples / 2;
+    for (var i = 0; i < n; i = i + 1) {
+        if (load32(dev_pcm + i * 4) != 0) { if (first < 0) { first = i; } last = i; }
+    }
+    if (first < 0) { return 0; }
+    return last - first + 1;
+}
+
+# a play handle as jlw_audio_play_async_full makes it, but not started yet, so that a seek or
+# a pause is there before the first block and not in a race with it
+fn handle_for(path): i64 {
+    var h = alloc(sizeof(JlwPlayHandle));
+    memset(h, 0, sizeof(JlwPlayHandle));
+    JlwPlayHandle_set_path(h, path);
+    JlwPlayHandle_set_volume(h, 1.0);
+    JlwPlayHandle_set_seek_to(h, 0 - 1);
+    return h;
+}
+
+# a 16-bit WAV file of `frames` frames in which each channel holds one level all the way, with
+# the last `wav_short` bytes missing
+var WAV = "/tmp/jalwa_audio_sink.wav";
+var wav_short = 0;
+var level: i64[8];
+fn wav_of(rate, channels, frames): i64 {
+    var data = frames * channels * 2;
+    var b = alloc(44 + data);
+    memcpy(b, "RIFF", 4);
+    store32(b + 4, 36 + data);
+    memcpy(b + 8, "WAVEfmt ", 8);
+    store32(b + 16, 16);
+    store16(b + 20, 1);                        # PCM
+    store16(b + 22, channels);
+    store32(b + 24, rate);
+    store32(b + 28, rate * channels * 2);
+    store16(b + 32, channels * 2);
+    store16(b + 34, 16);
+    memcpy(b + 36, "data", 4);
+    store32(b + 40, data);
+    for (var i = 0; i < frames * channels; i = i + 1) { store16(b + 44 + i * 2, level[i % channels]); }
+    var fd = file_open(WAV, 577, 420);
+    file_write(fd, b, 44 + data - wav_short);
+    file_close(fd);
+    return 0;
+}
+# what the card got on `side` (0 left, 1 right) in the middle of the sound
+fn heard_level(side): i64 {
+    var v = load16(dev_pcm + (dev_samples / 4) * 4 + side * 2);
+    if (v >= 32768) { return v - 65536; }
+    return v;
+}
+fn near(got, want): i64 {
+    if (got - want > 1 || want - got > 1) { return 0; }
+    return 1;
+}
+
+# a write that may never come back, on a thread of its own
+var write_rc = 1;
+var write_pcm = 0;
+fn write_unplayed(sink): i64 { write_rc = jlw_sink_write(sink, write_pcm, 4096, 6); return 0; }
+
+fn main(): i64 {
+    alloc_init();
+    dev_pcm = alloc(DEV_MAX * 2);
+    MSH_TCP_PORT = 17703;                      # nobody listens there yet
+
+    test_group("a device of its own");
+    redirect();
+    var rc = jlw_audio_play_file("tests/fixtures/probe.wav", 1.0);
+    restore();
+    assert_eq(rc, JLW_ERR_NONE, "played");
+    assert_eq(dev_rate, 44100, "at the file's rate");
+    assert_eq(dev_channels, 1, "and its channel count");
+    assert_eq(dev_samples, 11025, "every sample was written");
+    assert_eq(memeq(dev_pcm, pcm_of("tests/fixtures/probe.wav"), 11025 * 2), 1, "the right ones, in order");
+    assert_eq(dev_drained, 1, "drained");
+    assert_eq(dev_open, 0, "and closed");
+    assert_eq(wrote(OUT1), 0, "nothing on stdout, which is `jalwa mcp`'s protocol stream");
+    assert_eq(wrote(OUT2) > 0, 1, "the note about the sink is on stderr");
+
+    # A stereo file one sample short. A level that never moves is 0 Hz, which a band at 1 kHz
+    # leaves alone. For the normalizer: an RMS of 6,324.6 of 32,768 takes a gain of 0.6476.
+    test_group("a file that breaks off, through the equalizer and the normalizer");
+    level[0] = 8000; level[1] = 0 - 4000;
+    wav_short = 2;
+    wav_of(48000, 2, 4800);
+    wav_short = 0;
+    dev_reset();
+    var hq = handle_for(WAV);
+    var bands = dhvani_geq_settings_default();
+    dhvani_geq_settings_set_band(bands, 5, 6.0);
+    DhGraphicEqSettings_set_enabled(bands, 1);
+    JlwPlayHandle_set_eq(hq, bands);
+    jlw_audio_play_worker(hq);
+    assert_eq(dev_samples, 4799 * 2, "equalized, every whole frame is played");
+    assert_eq(near(load16(dev_pcm), 8254), 1, "the first with what +6 dB at 1 kHz makes of a step");
+    assert_eq(near(heard_level(0), 8000), 1, "left at its level");
+    assert_eq(near(heard_level(1), 0 - 4000), 1, "and right at its own");
+    dev_reset();
+    var hn = handle_for(WAV);
+    JlwPlayHandle_set_normalize(hn, 1);
+    jlw_audio_play_worker(hn);
+    assert_eq(dev_samples, 4799 * 2, "normalized, every whole frame is played");
+    assert_eq(near(heard_level(0), 5181), 1, "left at 0.6476 of its level");
+    assert_eq(near(heard_level(1), 0 - 2591), 1, "right too");
+    dev_reset();
+
+    test_group("a device that takes no parameters");
+    dev_reset();
+    dev_refuses = 1;
+    assert_eq(jlw_audio_play_file("tests/fixtures/probe.wav", 1.0), JLW_ERR_PLAYBACK, "is no device to play on");
+    assert_eq(dev_samples, 0, "nothing was written to it");
+    assert_eq(dev_open, 0, "and it was closed again");
+
+    # -EPIPE: it ran dry. -ESTRPIPE: the machine slept.
+    test_group("a card that has to be started again");
+    dev_refuses = 0;
+    for (var code = 32; code <= 86; code = code + 54) {
+        dev_reset();
+        dev_trouble = 0 - code;
+        dev_troubles = 1;
+        assert_eq(jlw_audio_play_file("tests/fixtures/probe.wav", 1.0), JLW_ERR_NONE, "played");
+        assert_eq(dev_prepares, 2, "prepared a second time");
+        assert_eq(dev_samples, 11025, "and every sample was written");
+        assert_eq(memeq(dev_pcm, pcm_of("tests/fixtures/probe.wav"), 11025 * 2), 1, "once, in order");
+    }
+    dev_reset();
+    dev_troubles = 1000000;
+    assert_eq(jlw_audio_play_file("tests/fixtures/probe.wav", 1.0), JLW_ERR_NONE, "one that never starts ends the track");
+    assert_eq(dev_samples, 0, "in silence");
+    # the same for a card behind our own mixer, which loses one of its 12 blocks
+    dev_refuses = 2;
+    dev_reset();
+    dev_troubles = 1;
+    assert_eq(jlw_audio_play_file("tests/fixtures/probe.wav", 1.0), JLW_ERR_NONE, "a converted track is played on");
+    assert_eq(dev_prepares, 2, "on the card prepared a second time");
+    assert_eq(sounding() >= 10900 && sounding() <= 10977, 1, "12,000 frames less one block of 1,024");
+    dev_reset();
+    dev_troubles = 1000000;
+    assert_eq(jlw_audio_play_file("tests/fixtures/probe.wav", 1.0), JLW_ERR_NONE, "and one that never starts ends it");
+    assert_eq(dev_samples, 0, "in silence");
+    dev_refuses = 0;
+    # one that stops before every block: more than 40 times in this track, but never in a row
+    dev_trouble = 0 - 86;
+    dev_troubles = 0;
+    dev_refuses = 0;
+    dev_reset();
+    dev_limps = 1;
+    assert_eq(jlw_audio_play_file("tests/fixtures/probe.flac", 1.0), JLW_ERR_NONE, "one that stops all the time");
+    assert_eq(dev_samples, 44100, "still plays the whole track");
+    dev_refuses = 2;
+    dev_reset();
+    dev_limps = 1;
+    assert_eq(jlw_audio_play_file("tests/fixtures/probe.flac", 1.0), JLW_ERR_NONE, "and behind our own mixer");
+    assert_eq(dev_samples / 2 >= 23 * 1024, 1, "every other one of its 47 blocks");
+    dev_limps = 0;
+    # -ENODEV: it was pulled out, while the track is paused
+    dev_trouble = 0 - 19;
+    for (var gone = 0; gone <= 2; gone = gone + 2) {        # it takes the file as it is, or 48 kHz stereo
+        dev_reset();
+        dev_refuses = gone;
+        dev_troubles = 1000000000;
+        var hp = handle_for("tests/fixtures/probe.flac");
+        jlw_audio_play_ctl(hp, JLW_PLAY_CMD_PAUSE, 1);
+        thread_create(&jlw_audio_play_worker, hp);
+        for (var y = 0; y < 1000 && jlw_audio_play_is_done(hp) == 0; y = y + 1) { sleep_ms(5); }
+        assert_eq(jlw_audio_play_is_done(hp), 1, "one that is gone ends a paused track too");
+    }
+    dev_troubles = 0;
+
+    # 11,025 mono frames at 44.1 kHz are 12,000 at 48 kHz, the same on both channels
+    test_group("a card that takes 48 kHz stereo only");
+    dev_reset();
+    dev_refuses = 2;
+    assert_eq(jlw_audio_play_file("tests/fixtures/probe.wav", 1.0), JLW_ERR_NONE, "played");
+    assert_eq(dev_rate, 48000, "at the card's rate");
+    assert_eq(dev_channels, 2, "and its channel count");
+    var converted = sounding();
+    assert_eq(converted >= 11950 && converted <= 12001, 1, "all 12,000 frames");
+    var one_sided = 0;
+    var cycles = 0;
+    for (var f = 1; f < dev_samples / 2; f = f + 1) {
+        if (load16(dev_pcm + f * 4) != load16(dev_pcm + f * 4 + 2)) { one_sided = one_sided + 1; }
+        if (load16(dev_pcm + f * 4 - 4) >= 32768 && load16(dev_pcm + f * 4) < 32768) { cycles = cycles + 1; }
+    }
+    assert_eq(one_sided, 0, "left and right are the same");
+    assert_eq(cycles >= 109 && cycles <= 111, 1, "a quarter second of 440 Hz is 110 cycles: the pitch is right");
+    assert_eq(dev_open, 0, "closed");
+
+    # a second of sound, with a seek to its last tenth before the first block is played
+    dev_reset();
+    var hs = handle_for("tests/fixtures/probe.flac");
+    jlw_audio_play_ctl(hs, JLW_PLAY_CMD_SEEK, 900);
+    assert_eq(jlw_audio_play_file_h(JlwPlayHandle_path(hs), 1.0, hs), JLW_ERR_NONE, "played after a seek");
+    assert_eq(dev_drops, 1, "the seek dropped what the card had queued");
+    assert_eq(dev_prepares, 2, "and made it ready again");
+    assert_eq(sounding() >= 4750 && sounding() <= 4801, 1, "0.1 s of sound is 4,800 frames");
+    assert_eq(jlw_sink_open_converted(0, 2), 0, "a rate of 0 is no sound");
+    # a block of 1,024 frames takes 21,335 of these, more than the stream has room for
+    var fast = jlw_sink_open_converted(1000000, 1);
+    var hush = alloc(80000);
+    memset(hush, 0, 80000);
+    assert_eq(jlw_sink_write(fast, hush, 40000, 1), 0, "a rate far above the card's goes through");
+    jlw_sink_close(fast, 0);
+    # one frame lasts 47 blocks here, and the pumps in between take nothing
+    var slow = jlw_sink_open_converted(1, 1);
+    assert_eq(jlw_sink_write(slow, hush, 4, 1), 0, "and so does the lowest one");
+    jlw_sink_close(slow, 0);
+    assert_eq(jlw_sink_open_converted(48000, 0), 0, "no channels is no sound");
+
+    # 0.1 s in which each channel holds a level of its own, so the mix can be worked out by
+    # hand. The low-frequency channel of 5.1, the fourth, is left out.
+    test_group("more channels than the card takes");
+    level[0] = 1000; level[1] = 2000; level[2] = 3000;
+    level[3] = 20000; level[4] = 4000; level[5] = 0 - 5000;
+    dev_reset();
+    wav_of(48000, 6, 4800);
+    assert_eq(jlw_audio_play_file(WAV, 1.0), JLW_ERR_NONE, "5.1 played");
+    assert_eq(dev_channels, 2, "in stereo");
+    assert_eq(sounding() >= 4799 && sounding() <= 4800, 1, "all 4,800 frames, and then it ended");
+    assert_eq(near(heard_level(0), 5950), 1, "left is 1000 + 0.7071 * (3000 + 4000)");
+    assert_eq(near(heard_level(1), 586), 1, "right is 2000 + 0.7071 * (3000 - 5000)");
+    assert_eq(dev_open, 0, "closed");
+    level[0] = 30000; level[1] = 0 - 30000; level[2] = 0;
+    level[4] = 30000; level[5] = 0 - 30000;
+    dev_reset();
+    wav_of(48000, 6, 4800);
+    assert_eq(jlw_audio_play_file(WAV, 1.0), JLW_ERR_NONE, "a loud one played");
+    assert_eq(heard_level(0), 32767, "a sum past the top stays there");
+    assert_eq(heard_level(1), 0 - 32768, "and one past the bottom");
+    level[0] = 1000; level[1] = 2000; level[2] = 3000; level[3] = 0 - 4200;
+    dev_reset();
+    wav_of(44100, 4, 4410);
+    assert_eq(jlw_audio_play_file(WAV, 1.0), JLW_ERR_NONE, "four channels at 44.1 kHz played");
+    assert_eq(sounding() >= 4790 && sounding() <= 4801, 1, "0.1 s is 4,800 frames");
+    assert_eq(near(heard_level(0), 700), 1, "left is 1000 + (3000 - 4200) / 4");
+    assert_eq(near(heard_level(1), 1700), 1, "right is 2000 + (3000 - 4200) / 4");
+    dev_reset();
+    wav_of(48000, 3, 4800);
+    assert_eq(jlw_audio_play_file(WAV, 1.0), JLW_ERR_NONE, "three channels played");
+    assert_eq(near(heard_level(0), 2500), 1, "left is 1000 + 3000 / 2");
+    assert_eq(near(heard_level(1), 3500), 1, "right is 2000 + 3000 / 2");
+    # a write of more than one mixed block
+    dev_reset();
+    var six = jlw_sink_open_converted(48000, 6);
+    var ramp = alloc(3000 * 12);               # lies behind the block that the mix goes into
+    memset(ramp, 0, 3000 * 12);
+    for (var r = 0; r < 3000; r = r + 1) { store16(ramp + r * 12, r + 1); }
+    assert_eq(jlw_sink_write(six, ramp, 3000, 6), 0, "3,000 frames in one write");
+    jlw_sink_close(six, 1);
+    var out_of_step = 0;
+    for (var q = 0; q < 3000; q = q + 1) { if (load16(dev_pcm + q * 4) != q + 1) { out_of_step = out_of_step + 1; } }
+    assert_eq(out_of_step, 0, "arrive one after another");
+    var spilt = 0;
+    for (var p = 0; p < 3000; p = p + 1) { if (load16(ramp + p * 12) != p + 1 || load64(ramp + p * 12 + 2) != 0) { spilt = spilt + 1; } }
+    assert_eq(spilt, 0, "and nothing was written past the block");
+
+    # What a pump does not take never leaves the stream: this one is taken out of the mixer.
+    dev_reset();
+    var deaf = jlw_sink_open_converted(48000, 6);
+    msh_router_remove(load64(deaf + 8), msh_stream_id(load64(deaf + 16)));
+    write_pcm = hush;
+    thread_create(&write_unplayed, deaf);
+    for (var u = 0; u < 1000 && write_rc == 1; u = u + 1) { sleep_ms(5); }
+    assert_eq(write_rc, 0 - 1, "a stream that the mixer does not play is an error, not a wait for ever");
+
+    dev_refuses = 0;
+    level[0] = 1000; level[1] = 2000; level[2] = 3000;
+    level[3] = 20000; level[4] = 4000; level[5] = 0 - 5000;
+    dev_reset();
+    wav_of(48000, 6, 4800);
+    assert_eq(jlw_audio_play_file(WAV, 1.0), JLW_ERR_NONE, "a card that takes 5.1");
+    assert_eq(dev_channels, 6, "gets all six channels");
+    assert_eq(dev_samples, 4800 * 6, "every sample");
+    assert_eq(memeq(dev_pcm, pcm_of(WAV), 4800 * 12), 1, "as they are in the file");
+
+    # A stop on a card of our own: paused first, so that the track cannot end by itself.
+    test_group("a cancelled track on a card");
+    for (var kind = 0; kind <= 2; kind = kind + 2) {        # it takes the file as it is, or 48 kHz stereo
+        dev_reset();
+        dev_refuses = kind;
+        var hc = handle_for("tests/fixtures/probe.flac");
+        jlw_audio_play_ctl(hc, JLW_PLAY_CMD_PAUSE, 1);
+        dev_paced = 1;
+        thread_create(&jlw_audio_play_worker, hc);
+        for (var c = 0; c < 2000 && dev_samples == 0; c = c + 1) { sleep_ms(5); }
+        jlw_audio_play_stop(hc);
+        for (var w = 0; w < 2000 && jlw_audio_play_is_done(hc) == 0; w = w + 1) { sleep_ms(5); }
+        assert_eq(jlw_audio_play_is_done(hc), 1, "ends");
+        assert_eq(dev_drops, 1, "what the card had queued is dropped");
+        if (kind == 0) { assert_eq(dev_drained, 0, "and not waited for"); }
+        assert_eq(dev_open, 0, "and the card is closed");
+        dev_paced = 0;
+    }
+
+    # 30 s at 100 Hz. The loop looks for a stop between two chunks, which are 0.11 s here.
+    test_group("a stop at a very low rate");
+    dev_reset();
+    dev_refuses = 2;
+    dev_paced = 1;
+    wav_of(100, 1, 3000);
+    var hl = handle_for(WAV);
+    thread_create(&jlw_audio_play_worker, hl);
+    for (var s = 0; s < 2000 && dev_samples == 0; s = s + 1) { sleep_ms(5); }
+    jlw_audio_play_stop(hl);
+    for (var e = 0; e < 600 && jlw_audio_play_is_done(hl) == 0; e = e + 1) { sleep_ms(5); }
+    assert_eq(jlw_audio_play_is_done(hl), 1, "ends it within three seconds");
+    dev_paced = 0;
+    dev_refuses = 0;
+
+    var router = msh_router_new();
+    server = msh_server_new(router);
+    if (server == 0) {
+        assert_skip("the mixer's port is taken");
+    } else {
+        dev_reset();
+        assert_eq(msh_router_open(router, 0, 0), MISHRAN_OK, "the mixer has the device");
+        dev_paced = 1;
+        serving = 1;
+        var t = thread_create(&serve, 0);
+
+        # 11,025 frames at 44.1 kHz are 12,000 at the mixer's 48 kHz
+        test_group("through the mixer, to the last frame");
+        redirect();
+        rc = jlw_audio_play_file("tests/fixtures/probe.wav", 1.0);
+        restore();
+        assert_eq(rc, JLW_ERR_NONE, "played");
+        assert_eq(wrote(OUT1), 0, "nothing on stdout");
+        assert_eq(dev_opened, 1, "jalwa did not open the device itself");
+        var heard = sounding();
+        assert_eq(heard >= 11950 && heard <= 12001, 1, "all 12,000 frames were heard");
+        assert_eq(drains, 1, "because jalwa waited for the mixer");
+
+        # Stop means stop: what the mixer still holds is not waited for. The track is paused
+        # first, so that it cannot come to its end by itself.
+        test_group("a cancelled track");
+        dev_reset();
+        var h = handle_for("tests/fixtures/probe.flac");
+        jlw_audio_play_ctl(h, JLW_PLAY_CMD_PAUSE, 1);
+        thread_create(&jlw_audio_play_worker, h);
+        for (var i = 0; i < 2000 && dev_samples == 0; i = i + 1) { sleep_ms(5); }
+        assert_eq(dev_samples > 0, 1, "it is connected, and sends silence");
+        assert_eq(jlw_audio_play_is_done(h), 0, "and goes on until it is told");
+        jlw_audio_play_stop(h);
+        for (var j = 0; j < 2000 && jlw_audio_play_is_done(h) == 0; j = j + 1) { sleep_ms(5); }
+        assert_eq(jlw_audio_play_is_done(h), 1, "then it ends");
+        assert_eq(drains, 1, "without waiting for the mixer");
+
+        # the mixer's server refuses a stream of more than two channels
+        test_group("5.1 through the mixer");
+        dev_reset();
+        level[0] = 1000; level[1] = 2000; level[2] = 3000;
+        level[3] = 20000; level[4] = 4000; level[5] = 0 - 5000;
+        wav_of(48000, 6, 4800);
+        assert_eq(jlw_audio_play_file(WAV, 1.0), JLW_ERR_NONE, "played");
+        assert_eq(dev_opened, 0, "jalwa did not open the device itself");
+        assert_eq(sounding() >= 4799 && sounding() <= 4800, 1, "all 4,800 frames were heard");
+        var mid = 0;
+        while (mid < dev_samples / 2 && load16(dev_pcm + mid * 4) == 0) { mid = mid + 1; }
+        mid = mid + 2400;
+        assert_eq(near(load16(dev_pcm + mid * 4), 5950), 1, "left as on a card of our own");
+        assert_eq(near(load16(dev_pcm + mid * 4 + 2), 586), 1, "right too");
+
+        serving = 0;
+        thread_join(t);
+        msh_server_close(server);
+        msh_router_close(router);
+    }
+    xunlink(OUT1);
+    xunlink(OUT2);
+    xunlink(WAV);
+    return assert_summary();
+}
+fn _entry(): i64 { var r = main(); sys_exit_group(r); return 0; }
+_entry();

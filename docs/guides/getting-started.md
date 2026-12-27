@@ -21,18 +21,22 @@ cyrius test                              # run tests/*.tcyr (bare = what CI does
 `build/jalwa <command>`. Working subcommands:
 
 - `scan` — index a media directory (real audio probe + tags)
-- `play` — decode → EQ/normalize → audio out (WAV/FLAC/MP3)
+- `play` — decode → audio out (WAV, FLAC, MP3, Opus, AAC, ALAC)
 - `info` — show format/duration/codec/tags for a file
-- `search`, `stats`, `library`, `export`, `import`, `devices`
+- `search`, `stats`, `library`, `export`
 - `tui` — interactive terminal UI
-- `gui` — Wayland present shell (validate on real AGNOS; smoke-only headless)
+- `gui` — desktop GUI: a Wayland window on Linux, a setu one on AGNOS; needs a compositor
 - `mcp` — stdio JSON-RPC 2.0 MCP server (8 tools)
+
+Not working yet: `import` counts the tracks of an M3U file and stores nothing, and `devices` always
+answers that there are none. The [roadmap](../development/roadmap.md) says what each needs.
 
 Video is deferred (P1) — blocked on tarang/aethersafta (both still Rust).
 
 ## Layout
 
-- `src/main.cyr` — entry point + CLI dispatch. Top-level `var r = main(); syscall(SYS_EXIT, r);`.
+- `src/main.cyr` — entry point + CLI dispatch. The last line calls `_entry()`, which ends the
+  process with `sys_exit_group`.
 - `src/*.cyr` — ported modules (core, playback, ai, ui, gui, mcp). `.cyr` files never
   `include` each other; the entry file / `[lib].modules` imposes order.
 - `tests/` — test suite (`.tcyr` files, auto-discovered by `cyrius test`).

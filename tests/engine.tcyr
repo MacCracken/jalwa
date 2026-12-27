@@ -122,4 +122,4 @@ assert_eq(jlw_engine_is_video(evd), 0, "stop clears is_video");
 assert_eq(JlwPlaybackEngine_video_frame_rx(evd), 0, "stop clears video rx");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

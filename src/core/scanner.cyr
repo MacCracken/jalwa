@@ -12,9 +12,12 @@
 #           (block_type 4) walker -> shravan tag_read_vorbis for title/artist/album
 #   - MP3 : shravan mp3_id3v2_skip + mp3_parse_frame_header -> rate + CBR duration
 #           estimate (true file size via lseek); shravan tag_read_id3v2 for tags
-#   - MP4/OGG/AAC/OPUS/AIFF: format + codec detected; duration/tags deferred
-# DIVERGENCE (ADR 0002): album art stays None -- shravan has no picture parser
-# (Rust used lofty). Video containers stay tarang-blocked.
+#   - MP4 : shravan mp4_track_info -> AAC or ALAC, and the duration, when the moov box lies
+#           within the header read (it is at the front of a file made for streaming)
+#   - OGG/OPUS/AAC/AIFF: format + codec detected; duration/tags deferred
+# DIVERGENCE (ADR 0002): the scan stores no album art -- shravan has no picture parser
+# (Rust used lofty); covers are read on demand instead (ADR 0004, below). Video containers
+# stay tarang-blocked.
 # Extension filter, dir-walk + dirs_walked, ScanResult/ScanError, and
 # scanned_to_media_item's tag-override all port faithfully.
 
@@ -135,24 +138,16 @@ fn jlw_scanner_extract_art(pics, out_mime, out_data) {
     return 0;
 }
 
-# scan_file: STUB probe + STUB tags (see module header). Returns a JlwScannedFile.
-#must_use
 # bounded header read: enough for WAV/FLAC/MP3 headers + typical tags. One buffer
 # is reused across a directory scan, so total scan memory stays ~this size.
 var JLW_SCAN_CAP = 1048576;   # 1 MiB
 
-# true file size via lseek(fd, 0, SEEK_END). SEEK_END=2. lseek is syscall 8 on
-# Linux x86_64 but #58 on agnos (its own syscall numbering) — gate it, else agnos
-# calls the wrong syscall and returns garbage (a 3-byte "size", breaking decode).
+# true file size via lseek(fd, 0, SEEK_END). SEEK_END=2.
 #must_use
 fn jlw_file_size(path) {
     var fd = file_open(path, 0, 0);
     if (fd < 0) { return 0; }
-    #ifdef CYRIUS_TARGET_AGNOS
-    var sz = syscall(58, fd, 0, 2);   # agnos lseek(#58, fd, 0, SEEK_END)
-    #else
-    var sz = syscall(8, fd, 0, 2);    # Linux lseek(#8, fd, 0, SEEK_END)
-    #endif
+    var sz = sys_lseek(fd, 0, 2);
     file_close(fd);
     if (sz < 0) { return 0; }
     return sz;
@@ -254,13 +249,14 @@ fn jlw_flac_find_vorbis(buf, n, out_len) {
 #must_use
 fn jlw_tag_cstr(sp) { if (sp == 0) { return 0; } return str_cstr(sp); }
 
-# shravan's mp3_parse_frame_header reads the bitrate/sample-rate tables directly
-# (no lazy guard, unlike mp3_scan_frames/mp3_decode), so mp3_init() must run first
-# or the null table pointers segfault. Call it once.
-var JLW_SHRAVAN_MP3_INIT = 0;
-fn jlw_shravan_ensure_mp3() {
-    if (JLW_SHRAVAN_MP3_INIT == 0) { mp3_init(); JLW_SHRAVAN_MP3_INIT = 1; }
-    return 0;
+# 1 when the first packet of an Ogg stream is an Opus header. The page header is 27 bytes
+# and a table of load8(buf + 26) segment lengths; the packet follows the table.
+#must_use
+fn jlw_ogg_is_opus(buf, n) {
+    if (n < 27) { return 0; }
+    var body = 27 + load8(buf + 26);
+    if (body + 8 > n) { return 0; }
+    return memeq(buf + body, "OpusHead", 8);
 }
 
 # audio-format detection from magic bytes -> shravan AudioFormat code, or -1.
@@ -274,7 +270,10 @@ fn jlw_detect_audio_format(buf, n) {
     if (b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46) {               # "RIFF"
         if (load8(buf + 8) == 0x57 && load8(buf + 9) == 0x41 && load8(buf + 10) == 0x56 && load8(buf + 11) == 0x45) { return 0; }   # "WAVE" -> WAV
     }
-    if (b0 == 0x4F && b1 == 0x67 && b2 == 0x67 && b3 == 0x53) { return 3; }   # "OggS" -> OGG
+    if (b0 == 0x4F && b1 == 0x67 && b2 == 0x67 && b3 == 0x53) {               # "OggS" -> OPUS or OGG
+        if (jlw_ogg_is_opus(buf, n) == 1) { return 6; }
+        return 3;
+    }
     if (b0 == 0x46 && b1 == 0x4F && b2 == 0x52 && b3 == 0x4D) {               # "FORM"
         if (load8(buf + 8) == 0x41 && load8(buf + 9) == 0x49 && load8(buf + 10) == 0x46 && load8(buf + 11) == 0x46) { return 4; }   # "AIFF" -> AIFF
     }
@@ -471,7 +470,6 @@ fn jlw_scanner_scan_file_into(path, buf, cap) {
         }
     }
     if (sf == 5) {                               # MP3
-        jlw_shravan_ensure_mp3();
         var foff = mp3_id3v2_skip(buf, n);
         if (foff >= 0 && foff + 4 <= n) {   # need all 4 header bytes in range (mp3_id3v2_skip doesn't clamp)
             var fh = mp3_parse_frame_header(buf, foff);
@@ -491,6 +489,17 @@ fn jlw_scanner_scan_file_into(path, buf, cap) {
         }
     }
 
+    if (sf == 9) {                               # MP4: the track a player would take
+        var track = mp4_default_track(buf, n);
+        if (track >= 0) {
+            var ti = mp4_track_info(buf, n, track);
+            if (ti > 0) {
+                duration = fmtinfo_duration(ti);
+                if (fmtinfo_format(ti) == FMT_ALAC) { codec = JLW_ACODEC_ALAC; }
+            }
+        }
+    }
+
     var info = jlw_media_info_new(jfmt, duration, codec, (0 - 1), 0, 0, 0);
     return jlw_scanned_file_new(path, info, title, artist, album, 0, 0);
 }
@@ -501,16 +510,55 @@ fn jlw_scanner_scan_file(path) {
     return jlw_scanner_scan_file_into(path, alloc(JLW_SCAN_CAP), JLW_SCAN_CAP);
 }
 
+var JLW_SCAN_DEPTH = 20;      # levels below the scanned directory, as rust-old's max_depth(20)
+
+# which directory this is, as two words: its device and its inode number. agnos reports no
+# device, and 0 for the inode on FAT. Zeros when it cannot be asked.
+fn jlw_dir_identity(path, out16) {
+    var st[STAT_BUFSZ];
+    store64(out16, 0);
+    store64(out16 + 8, 0);
+    if (xstat(path, &st) != 0) { return 0; }
+    #ifdef CYRIUS_TARGET_AGNOS
+    store64(out16 + 8, load64(&st + STAT_INO));
+    #else
+    store64(out16, load64(&st));                 # st_dev and st_ino are the first two words
+    store64(out16 + 8, load64(&st + 8));
+    #endif
+    return 0;
+}
+
+# 1 when `full` is a link to one of the directories above it. Links are followed, as rust-old
+# did; one that leads back up would never end, and two of them would double at each level.
+#must_use
+fn jlw_scanner_leads_up(full, above) {
+    if (is_symlink(full) == 0) { return 0; }
+    var id[16];
+    jlw_dir_identity(str_cstr(full), &id);
+    if (load64(&id + 8) == 0) { return 0; }
+    for (var i = 0; i + 1 < vec_len(above); i = i + 2) {
+        if (vec_get(above, i) == load64(&id) && vec_get(above, i + 1) == load64(&id + 8)) { return 1; }
+    }
+    return 0;
+}
+
 # recursive walk: count each directory into *dirs_ptr; scan supported files.
 # buf is the shared header buffer (reused per file so the scan stays O(1) memory).
-fn jlw_scanner_walk(dir, result, dirs_ptr, buf) {
+# above = the identity of every directory from the scanned one down to `dir`'s parent, two
+# words each, so half its length is the depth.
+fn jlw_scanner_walk(dir, result, dirs_ptr, buf, above) {
     store64(dirs_ptr, load64(dirs_ptr) + 1);
+    if (vec_len(above) / 2 >= JLW_SCAN_DEPTH) { return 0; }
+    var id[16];
+    jlw_dir_identity(str_cstr(dir), &id);
+    vec_push(above, load64(&id));
+    vec_push(above, load64(&id + 8));
     var entries = dir_list(dir);
     var n = vec_len(entries);
     for (var i = 0; i < n; i = i + 1) {
         var full = path_join(dir, vec_get(entries, i));
         if (is_dir(full) == 1) {
-            jlw_scanner_walk(full, result, dirs_ptr, buf);
+            if (jlw_scanner_leads_up(full, above) == 0) { jlw_scanner_walk(full, result, dirs_ptr, buf, above); }
         } else {
             var fullc = str_cstr(full);
             var ext = jlw_path_ext(fullc);
@@ -526,6 +574,8 @@ fn jlw_scanner_walk(dir, result, dirs_ptr, buf) {
             }
         }
     }
+    vec_pop(above);
+    vec_pop(above);
     return 0;
 }
 
@@ -539,7 +589,7 @@ fn jlw_scanner_scan_directory(path) {
     var dirs = alloc(8);
     store64(dirs, 0);
     var buf = alloc(JLW_SCAN_CAP);          # one header buffer, reused per file
-    jlw_scanner_walk(pstr, result, dirs, buf);
+    jlw_scanner_walk(pstr, result, dirs, buf, vec_new());
     JlwScanResult_set_dirs_walked(result, load64(dirs));
     return result;
 }

@@ -4,8 +4,7 @@
 # so `cyrius build src/main.cyr build/jalwa` links the whole crate.
 #
 # clap derive -> hand-rolled args dispatch. cmd_* handlers return their output
-# string (main prints it); tokio/ctrl-c/blocking-playback loops are elided
-# (playback is tarang-stubbed). GUI is Wave F; the MCP stdio loop is deferred.
+# string (main prints it); `play` blocks until the track is over.
 
 # ===== ASSEMBLY: all modules, L0 -> L4 =====
 include "src/error.cyr"
@@ -49,32 +48,21 @@ include "src/gui/wayland.cyr"          # Linux: Wayland backend
 include "src/gui/present.cyr"    # render loop over the jlw_win_* seam
 
 # ===== library open =====
-# mkdir -p: create each path component (0755); pre-existing dirs error harmlessly.
-fn jlw_mkdir_p(path) {
-    var n = strlen(path);
-    for (var i = 1; i < n; i = i + 1) {
-        if (load8(path + i) == 47) {
-            var pre = alloc(i + 1);
-            memcpy(pre, path, i);
-            store8(pre + i, 0);
-            syscall(83, pre, 493);   # mkdir 0755
-        }
-    }
-    syscall(83, path, 493);
-    return 0;
-}
-# open the default library, creating its parent dir first (Rust create_dir_all).
+# the default library, or 0 when it cannot be opened.
 #must_use
-fn jlw_open_library() {
-    var path = jlw_default_db_path();
-    var n = strlen(path);
-    var last = 0;
-    for (var i = 0; i < n; i = i + 1) { if (load8(path + i) == 47) { last = i; } }
-    var parent = alloc(last + 1);
-    memcpy(parent, path, last);
-    store8(parent + last, 0);
-    jlw_mkdir_p(parent);
-    return jlw_plib_open(path);
+fn jlw_open_library() { return jlw_open_library_at(jlw_default_db_path()); }
+
+# the default library for a command that cannot do without one: says so and ends with 1.
+#must_use
+fn jlw_need_library() {
+    var plib = jlw_open_library();
+    if (plib == 0) {
+        jlw_gui__eputs("jalwa: cannot open the library ");
+        jlw_gui__eputs(jlw_default_db_path());
+        jlw_gui__eputs("\n");
+        sys_exit_group(1);
+    }
+    return plib;
 }
 
 # ===== cmd handlers (return the output string) =====
@@ -207,21 +195,22 @@ fn main() {
 #endif
     }
     var cmd = argv(1);
-    if (streq(cmd, "search") == 1)  { if (n >= 3) { println(jlw_cmd_search(jlw_open_library(), argv(2))); } return 0; }
-    if (streq(cmd, "stats") == 1)   { println(jlw_cmd_stats(jlw_open_library())); return 0; }
-    if (streq(cmd, "library") == 1) { println(jlw_cmd_library(jlw_open_library())); return 0; }
+    if (streq(cmd, "search") == 1)  { if (n >= 3) { println(jlw_cmd_search(jlw_need_library(), argv(2))); } return 0; }
+    if (streq(cmd, "stats") == 1)   { println(jlw_cmd_stats(jlw_need_library())); return 0; }
+    if (streq(cmd, "library") == 1) { println(jlw_cmd_library(jlw_need_library())); return 0; }
     if (streq(cmd, "play") == 1)    { if (n >= 3) { println(jlw_cmd_play(jlw_engine_new(jlw_engine_config_default()), argv(2))); } return 0; }
     if (streq(cmd, "info") == 1)    { if (n >= 3) { println(jlw_cmd_info(argv(2))); } return 0; }
-    if (streq(cmd, "scan") == 1)    { if (n >= 3) { println(jlw_cmd_scan(jlw_open_library(), argv(2))); } return 0; }
-    if (streq(cmd, "export") == 1)  { if (n >= 4) { println(jlw_cmd_export(jlw_open_library(), argv(2), argv(3))); } return 0; }
+    if (streq(cmd, "scan") == 1)    { if (n >= 3) { println(jlw_cmd_scan(jlw_need_library(), argv(2))); } return 0; }
+    if (streq(cmd, "export") == 1)  { if (n >= 4) { println(jlw_cmd_export(jlw_need_library(), argv(2), argv(3))); } return 0; }
     if (streq(cmd, "import") == 1)  { if (n >= 3) { println(jlw_cmd_import(jlw_open_library(), argv(2))); } return 0; }
     if (streq(cmd, "devices") == 1) { println(jlw_cmd_devices()); return 0; }
-    if (streq(cmd, "tui") == 1)     { jlw_tui_run(jlw_app_new(jlw_open_library(), jlw_engine_new(jlw_engine_config_default()))); return 0; }
-    if (streq(cmd, "mcp") == 1)     { return jlw_mcp_serve(jlw_open_library(), jlw_engine_new(jlw_engine_config_default())); }
-    if (streq(cmd, "gui") == 1)     { jlw_gui_run(jlw_gui_app_new(jlw_open_library(), jlw_engine_new(jlw_engine_config_default()))); return 0; }
+    if (streq(cmd, "tui") == 1)     { jlw_tui_run(jlw_app_new(jlw_need_library(), jlw_engine_new(jlw_engine_config_default()))); return 0; }
+    if (streq(cmd, "mcp") == 1)     { return jlw_mcp_serve(jlw_need_library(), jlw_engine_new(jlw_engine_config_default())); }
+    if (streq(cmd, "gui") == 1)     { jlw_gui_run(jlw_gui_app_new(jlw_need_library(), jlw_engine_new(jlw_engine_config_default()))); return 0; }
     println(jlw_mcp_cat("unknown command: ", cmd));
     return 0;
 }
 
-fn _entry(): i64 { var r = main(); syscall(SYS_EXIT, r); return 0; }
+# exit_group: the whole process, a playback thread that is still running included.
+fn _entry(): i64 { var r = main(); sys_exit_group(r); return 0; }
 _entry();

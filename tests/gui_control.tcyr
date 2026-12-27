@@ -19,7 +19,7 @@ include "src/gui/draw.cyr"
 include "src/gui/input.cyr"
 include "src/gui/control.cyr"
 
-fn rm(path) { syscall(87, path); return 0; }
+fn rm(path) { xunlink(path); return 0; }
 fn fresh_plib() { rm("/tmp/jalwa_gui_control.db"); return jlw_plib_open("/tmp/jalwa_gui_control.db"); }
 fn eng() { return jlw_engine_new(jlw_engine_config_default()); }
 fn cat3(a, b, c) {
@@ -270,4 +270,4 @@ assert_eq(jlw_gui_mini_mode, 0, "action toggles mini off");
 
 rm("/tmp/jalwa_gui_control.db");
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

@@ -1,8 +1,8 @@
 # gui_input.tcyr -- tests for the GUI evdev->key mapper (src/gui/input.cyr).
-# The Wayland present shell (Phase 3) is unverifiable headless, but its input decode
-# is pure: raw evdev keycode + shift -> jalwa key. This suite proves that mapping and
-# the end-to-end evdev -> key -> action chain (composing jlw_gui_key_to_action), so
-# the whole keyboard path is validated without a display.
+# The mapper is pure: raw evdev keycode + shift -> jalwa key. This suite checks that mapping and
+# the chain evdev -> key -> action (composing jlw_gui_key_to_action). The window's loop, which
+# hands it the keys, runs in gui_present.tcyr over a stand-in window; reading them off a
+# Wayland compositor has no test.
 
 include "src/error.cyr"
 include "src/core/types.cyr"
@@ -67,5 +67,63 @@ assert_eq(jlw_gui_key_to_action(jlw_gui_evdev_to_key(102, 0)), JLW_GUI_ACT_NONE,
 assert_eq(jlw_gui_key_to_action(jlw_gui_evdev_to_key(30, 0)), JLW_GUI_ACT_ENQUEUE, "a -> enqueue");
 assert_eq(jlw_gui_key_to_action(jlw_gui_evdev_to_key(32, 0)), JLW_GUI_ACT_REMOVE, "d -> remove");
 
+# ---- PC scancodes (the agnos console, jlw_scancode_to_key) ----
+fn sc_key(b) { return jlw_scancode_to_key(b); }
+test_group("scancodes: letters, shift");
+jlw_scancode_reset();
+assert_eq(sc_key(0x10), 113, "q down -> 'q'");
+assert_eq(sc_key(0x90), JLW_KEY_NONE, "q up -> nothing");
+assert_eq(sc_key(0x2A), JLW_KEY_NONE, "left Shift down -> nothing by itself");
+assert_eq(sc_key(0x31), 78, "Shift + n -> 'N'");
+assert_eq(sc_key(0x0D), 43, "Shift + = -> '+'");
+assert_eq(sc_key(0xAA), JLW_KEY_NONE, "left Shift up");
+assert_eq(sc_key(0x31), 110, "n -> 'n' again");
+assert_eq(sc_key(0x36), JLW_KEY_NONE, "right Shift down");
+assert_eq(sc_key(0x35), 63, "Shift + / -> '?'");
+assert_eq(sc_key(0xB6), JLW_KEY_NONE, "right Shift up");
+assert_eq(sc_key(0x35), 47, "/ -> '/'");
+assert_eq(sc_key(0x39), 32, "space");
+
+test_group("scancodes: named keys");
+assert_eq(sc_key(0x01), JLW_KEY_ESC, "Esc");
+assert_eq(sc_key(0x1C), JLW_KEY_ENTER, "Enter");
+assert_eq(sc_key(0x0F), JLW_KEY_TAB, "Tab");
+assert_eq(sc_key(0x0E), JLW_KEY_BACKSPACE, "Backspace");
+assert_eq(sc_key(0x3B), JLW_KEY_NONE, "F1 has no binding");
+assert_eq(sc_key(0x48), JLW_KEY_NONE, "keypad 8, without the prefix, is no arrow");
+assert_eq(sc_key(0x67), JLW_KEY_NONE, "0x67 is F16 here, though evdev's 103 is Up");
+
+test_group("scancodes: the 0xE0 prefix");
+assert_eq(sc_key(0xE0), JLW_KEY_NONE, "the prefix alone");
+assert_eq(sc_key(0x48), JLW_KEY_UP, "E0 48 -> Up, also when the two come in two reads");
+assert_eq(sc_key(0xE0), JLW_KEY_NONE, "prefix of a key going up");
+assert_eq(sc_key(0xC8), JLW_KEY_NONE, "E0 C8, Up released");
+sc_key(0xE0); assert_eq(sc_key(0x50), JLW_KEY_DOWN, "E0 50 -> Down");
+sc_key(0xE0); assert_eq(sc_key(0x4B), JLW_KEY_LEFT, "E0 4B -> Left");
+sc_key(0xE0); assert_eq(sc_key(0x4D), JLW_KEY_RIGHT, "E0 4D -> Right");
+sc_key(0xE0); assert_eq(sc_key(0x1C), JLW_KEY_ENTER, "E0 1C -> keypad Enter");
+sc_key(0xE0); assert_eq(sc_key(0x35), 47, "E0 35 -> keypad /");
+sc_key(0xE0); assert_eq(sc_key(0x10), JLW_KEY_NONE, "E0 10, a media key, is not 'q'");
+assert_eq(sc_key(0x10), 113, "and the prefix does not stick");
+sc_key(0xE0); sc_key(0x2A);
+assert_eq(sc_key(0x10), 113, "E0 2A, a keyboard's own filler, is no Shift");
+
+test_group("scancodes: Ctrl");
+assert_eq(sc_key(0x1D), JLW_KEY_NONE, "left Ctrl down");
+assert_eq(sc_key(0x10), JLW_KEY_NONE, "Ctrl + q is not 'q'");
+assert_eq(sc_key(0x2E), JLW_KEY_CTRL_C, "Ctrl + c");
+assert_eq(sc_key(0x9D), JLW_KEY_NONE, "left Ctrl up");
+assert_eq(sc_key(0x2E), 99, "c -> 'c'");
+sc_key(0xE0); sc_key(0x1D);
+assert_eq(sc_key(0x2E), JLW_KEY_CTRL_C, "right Ctrl + c");
+sc_key(0xE0); sc_key(0x9D);
+assert_eq(sc_key(0x2E), 99, "right Ctrl up");
+
+test_group("scancodes: reset");
+sc_key(0x2A); sc_key(0x1D); sc_key(0xE0);
+jlw_scancode_reset();
+assert_eq(sc_key(0x48), JLW_KEY_NONE, "no prefix left");
+assert_eq(sc_key(0x10), 113, "no Shift and no Ctrl left");
+
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

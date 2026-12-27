@@ -4,12 +4,27 @@
 
 jalwa (Persian: *manifestation / display*) is a media library + player: index, search,
 smart playlists, real audio playback with a DSP chain (EQ + loudness normalization), a
-terminal UI, a Wayland desktop GUI, AI recommendations, and an MCP server. It sits on the
-**tarang** media framework and drives **dhvani** for audio DSP.
+terminal UI, a desktop GUI (Wayland on Linux, the aethersafha desktop on AGNOS), AI
+recommendations, and an MCP server. It decodes with **shravan**, drives **dhvani** for audio
+DSP and plays through **mishran** or **vani**.
 
-> **Status: v1.0.0.** Every non-blocked subsystem is ported to Cyrius and green against
-> the Rust oracle. The one remaining gap is **video**, hard-blocked on still-Rust
-> dependencies (see [the roadmap](docs/development/roadmap.md)).
+> **Status:** the port shipped as 1.0.0, and parts of the Rust version are still missing.
+> `jalwa import` and `jalwa devices` do not do their work yet, **video** is blocked on
+> dependencies that are still Rust, and there is no D-Bus media control (see
+> [the roadmap](docs/development/roadmap.md)). The live state is in
+> [`state.md`](docs/development/state.md).
+
+## Formats
+
+| Plays | Not yet |
+|---|---|
+| WAV, FLAC, MP3, Opus (Ogg), AAC (ADTS), M4A / MP4 with AAC-LC or ALAC | Vorbis, HE-AAC, video |
+
+A file with more than two channels, such as 5.1, plays in stereo, unless jalwa has the sound card
+to itself and the card takes all of them.
+
+Album art comes from FLAC and MP3 files: PNG and JPEG covers (progressive and CMYK too), BMP
+and GIF.
 
 ## The port
 
@@ -25,19 +40,22 @@ Pure-Cyrius modules under `src/` (no crates; the entry file / `cyrius.cyml` impo
 ```
 src/core       — library, playlists, play queue, playback state, search;
                  scanner (real audio probe + tags via shravan), DB (patra),
-                 watcher (inotify), hardware (yukti)
+                 watcher (inotify), hardware (yukti; does not look for devices yet)
 src/playback   — real decode → output pipeline (shravan decode → dhvani EQ/normalize
-                 → vani ALSA/agnos out), threaded engine, transport (play/pause/seek/vol)
+                 → the mishran mixer when it runs, else vani ALSA/agnos out), threaded
+                 engine, transport (play/pause/seek/vol)
 src/ai         — recommendations, daimon, fingerprint scaffold
 src/ui         — terminal UI (interactive run loop over darshana)
 src/gui        — desktop GUI: draw-command IR → CPU rasterizer (kashi VGA 8x16 font,
-                 XRGB8888 wl_shm buffer) → control layer → Wayland present shell (puka-forked)
+                 XRGB8888 buffer) → control layer → present loop over a Wayland window
+                 (puka-forked) or, on AGNOS, a setu one
 src/mcp*       — MCP stdio JSON-RPC 2.0 server (8 tools)
 ```
 
 Key deps (resolved via `cyrius.cyml`): **dhvani** (audio DSP), **shravan** (codecs),
-**vani** (audio out), **patra** (DB), **darshana** (TUI), **kashi** (font), plus **yukti**,
-**abaco**, **sankoch**.
+**mishran** (audio mixer), **vani** (audio out), **patra** (DB), **darshana** (TUI),
+**kashi** (font), **chitra** (cover art), **setu** (the AGNOS desktop's protocol), **rupa**
+(theme colours), plus **yukti**, **abaco**, **sankoch**.
 
 ## Build
 
@@ -46,22 +64,27 @@ cyrius lib sync                          # vendor stdlib modules from the pin
 cyrius deps                              # resolve repo deps (dhvani/shravan/…) into lib/
 cyrius build src/main.cyr build/jalwa    # compile the binary
 cyrius test                              # run all tests/*.tcyr (what CI runs)
+cyrius build --agnos src/main.cyr build/jalwa-agnos   # the same program for AGNOS
 ```
+
+On AGNOS the window needs kernel 1.57.18 or later. A track that is started from the window or
+the terminal UI holds the screen there until it is over, because threads run one after another
+until cyrius 6.8.1.
 
 ## Usage
 
 ```sh
 jalwa scan ~/Music              # index a directory (real probe + tags)
-jalwa play ~/Music/song.flac    # decode → DSP → audio out (WAV/FLAC/MP3)
+jalwa play ~/Music/song.flac    # decode → audio out (EQ and normalizer: tui and gui)
 jalwa info song.flac            # probe: format, duration, codec, tags
 jalwa search "coltrane blue"    # search the library
 jalwa stats                     # library statistics
 jalwa library                   # list the library
 jalwa export <playlist> out.m3u # export a playlist
-jalwa import in.m3u             # import a playlist
-jalwa devices                   # list USB / optical media devices
+jalwa import in.m3u             # not working yet: counts the tracks and stores nothing
+jalwa devices                   # not working yet: always answers that there are none
 jalwa tui                       # interactive terminal UI
-jalwa gui                       # Wayland desktop GUI (needs a compositor)
+jalwa gui                       # desktop GUI (needs a compositor)
 jalwa mcp                       # run as an MCP server (stdio JSON-RPC)
 ```
 
@@ -80,4 +103,9 @@ pure Cyrius. Tools: `jalwa_play`, `jalwa_pause`, `jalwa_status`, `jalwa_search`,
 
 ## License
 
-GPL-3.0-only.
+AGPL-3.0-only: version 3 of the License only. The text is in [LICENSE](LICENSE).
+
+The jalwa program holds shabdakosh's English word list (through dhvani), which comes from the
+[CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), Copyright (C) 1993-2015
+Carnegie Mellon University. Its licence asks a program's documentation to carry the notice: it is in
+[LICENSE-CMUDICT](LICENSE-CMUDICT), and has to stay with every copy of the program.

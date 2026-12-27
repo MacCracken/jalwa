@@ -3,8 +3,7 @@
 # core/types.cyr. The notify callback thread + mpsc channel are ELIDED -- raw
 # inotify is read inline in poll(), so no thread/channel needed.
 #
-# LINUX-ONLY: inotify syscalls are absent on AGNOS (sys_inotify_* = 0 hits in
-# syscalls_x86_64_agnos.cyr). On AGNOS this degrades to a periodic dir_walk diff
+# LINUX-ONLY: agnos has no inotify. On agnos this would become a periodic dir_walk diff
 # (not implemented here; new() returns a watcher whose poll() is a no-op if the
 # inotify fd is < 0). The event-PARSE core (jlw_watcher_parse_buf) is
 # platform-independent and fully tested via synthetic inotify_event buffers.
@@ -76,9 +75,13 @@ fn jlw_path_join_cstr(dir, name) {
 }
 
 # ---- LibraryWatcher (was RecommendedWatcher + mpsc::Receiver) ----
-# fd = inotify instance (or <0 if unavailable); wds/dirs = parallel wd->dir map.
+# fd = inotify instance (or <0 if unavailable); wds/dirs = parallel wd->dir map;
+# buf = the read buffer every poll() uses; none = the empty vec poll() answers with when
+# nothing happened. The TUI polls 20 times a second and the bump heap frees nothing, so
+# an idle poll must not allocate.
+var JLW_WATCH_BUF = 4096;
 #derive(accessors)
-struct JlwWatcher { fd; wds; dirs; }
+struct JlwWatcher { fd; wds; dirs; buf; none; }
 
 fn jlw_watcher_add(w, wd, dir) {
     vec_push(JlwWatcher_wds(w), wd);
@@ -105,10 +108,12 @@ fn jlw_watcher_new(paths) {
     #ifdef CYRIUS_TARGET_AGNOS
     JlwWatcher_set_fd(w, 0 - 1);                 # inotify absent on agnos -> fd<0, poll() is a noop
     #else
-    JlwWatcher_set_fd(w, syscall(294, 2048));   # inotify_init1(IN_NONBLOCK)
+    JlwWatcher_set_fd(w, syscall(SYS_INOTIFY_INIT1, 2048));   # IN_NONBLOCK
     #endif
     JlwWatcher_set_wds(w, vec_new());
     JlwWatcher_set_dirs(w, vec_new());
+    JlwWatcher_set_buf(w, alloc(JLW_WATCH_BUF));
+    JlwWatcher_set_none(w, vec_new());
     var fd = JlwWatcher_fd(w);
     if (fd >= 0) {
         var n = vec_len(paths);
@@ -157,15 +162,15 @@ fn jlw_watcher_parse_buf(buf, n, w, results) {
 }
 
 # poll(): drain the inotify fd once (non-blocking). Returns a vec of JlwWatchEvent
-# (empty when there's nothing to read / fd unavailable).
+# to read, never to push to: with nothing to report it is the watcher's own empty vec.
 #must_use
 fn jlw_watcher_poll(w) {
-    var results = vec_new();
     var fd = JlwWatcher_fd(w);
-    if (fd < 0) { return results; }
-    var buf = alloc(4096);
-    var n = file_read(fd, buf, 4096);
-    if (n <= 0) { return results; }   # EAGAIN / no data
+    if (fd < 0) { return JlwWatcher_none(w); }
+    var buf = JlwWatcher_buf(w);
+    var n = file_read(fd, buf, JLW_WATCH_BUF);
+    if (n <= 0) { return JlwWatcher_none(w); }   # EAGAIN / no data
+    var results = vec_new();
     jlw_watcher_parse_buf(buf, n, w, results);
     return results;
 }

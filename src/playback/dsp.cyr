@@ -46,19 +46,20 @@ fn jlw_loudness_new(rms, peak, gain) {
 #must_use
 fn jlw_dsp_buf_to_f32(buf) { return JlwAudioBuffer_samples(buf); }
 
-# to_dhvani: f64 samples + metadata -> a dhvani AudioBuffer (silence on bad input).
-# COPIES the samples (Rust `samples.to_vec()`) -- dhvani_buffer_from_interleaved
-# shares the vec, and geq_process mutates in place, so without a copy the source
-# buffer would be clobbered. (A real render loop should reuse a scratch buffer to
-# stay alloc-free; parity with the Rust copy is the bar here.)
+# to_dhvani: f64 samples + metadata -> a dhvani AudioBuffer over a COPY of them (Rust
+# `samples.to_vec()`): dhvani_buffer_from_interleaved shares the vec, and geq_process works in
+# place, so without a copy the source buffer would be clobbered. (A real render loop should
+# reuse a scratch buffer to stay alloc-free; parity with the Rust copy is the bar here.)
+# 0 when there is no memory for the copy, or dhvani refuses the buffer: more than 768 kHz, no
+# channel, or a part of a frame. The callers then leave the sound as it is. Rust made an empty
+# buffer of it, which here, with the track in one piece, was the whole track (ADR 0005).
 #must_use
 fn jlw_dsp_to_dhvani(samples, channels, sample_rate) {
-    var copy = vec_new();
     var n = vec_len(samples);
+    var copy = vec_with_capacity(n);
+    if (copy == 0) { return 0; }
     for (var i = 0; i < n; i = i + 1) { vec_push(copy, vec_get(samples, i)); }
-    var b = dhvani_buffer_from_interleaved(copy, channels, sample_rate);
-    if (b == 0) { return dhvani_buffer_silence(channels, 0, sample_rate); }
-    return b;
+    return dhvani_buffer_from_interleaved(copy, channels, sample_rate);
 }
 
 # f32_to_buf: wrap a sample vec into a JlwAudioBuffer with a template's metadata.
@@ -73,6 +74,7 @@ fn jlw_dsp_analyze_loudness(buf) {
     var samples = jlw_dsp_buf_to_f32(buf);
     if (vec_len(samples) == 0) { return jlw_loudness_new(0, 0, 1.0); }
     var dbuf = jlw_dsp_to_dhvani(samples, JlwAudioBuffer_channels(buf), JlwAudioBuffer_sample_rate(buf));
+    if (dbuf == 0) { return jlw_loudness_new(0, 0, 1.0); }
     return jlw_loudness_new(dhvani_buffer_rms(dbuf), dhvani_buffer_peak(dbuf), dhvani_analysis_suggest_gain(dbuf, JLW_TARGET_RMS));
 }
 
@@ -90,7 +92,8 @@ fn jlw_dsp_normalize(buf, gain) {
         }
         if (f64_gt(maxa, 1.0) == 1) { limited = f64_div(gain, maxa); }
     }
-    var scaled = vec_new();
+    var scaled = vec_with_capacity(n);
+    if (scaled == 0) { return buf; }     # no memory for it: the sound as it is
     for (var i = 0; i < n; i = i + 1) { vec_push(scaled, f64_mul(vec_get(samples, i), limited)); }
     return jlw_dsp_f32_to_buf(scaled, buf);
 }
@@ -99,9 +102,12 @@ fn jlw_dsp_normalize(buf, gain) {
 #derive(accessors)
 struct JlwEqualizer { inner; settings; }
 #must_use
-fn jlw_dsp_eq_new(sample_rate) {
+fn jlw_dsp_eq_new(sample_rate) { return jlw_dsp_eq_new_for(sample_rate, 2); }
+# dhvani filters as many channels as it was made for, and passes any others through unfiltered.
+#must_use
+fn jlw_dsp_eq_new_for(sample_rate, channels) {
     var eq = alloc(sizeof(JlwEqualizer));
-    JlwEqualizer_set_inner(eq, dhvani_geq_new(sample_rate, 2));
+    JlwEqualizer_set_inner(eq, dhvani_geq_new(sample_rate, channels));
     JlwEqualizer_set_settings(eq, dhvani_geq_settings_default());
     return eq;
 }
@@ -114,7 +120,8 @@ fn jlw_dsp_eq_update_coefficients(eq) {
 }
 fn jlw_dsp_eq_reset(eq) { dhvani_geq_reset(JlwEqualizer_inner(eq)); return 0; }
 
-# process: passthrough when disabled or flat; else run the dhvani EQ.
+# process: passthrough when disabled or flat, or when dhvani cannot take the buffer; else run the
+# dhvani EQ.
 #must_use
 fn jlw_dsp_eq_process(eq, buf) {
     var s = JlwEqualizer_settings(eq);
@@ -122,6 +129,7 @@ fn jlw_dsp_eq_process(eq, buf) {
     if (dhvani_geq_settings_is_flat(s) == 1) { return buf; }
     var samples = jlw_dsp_buf_to_f32(buf);
     var dbuf = jlw_dsp_to_dhvani(samples, JlwAudioBuffer_channels(buf), JlwAudioBuffer_sample_rate(buf));
+    if (dbuf == 0) { return buf; }
     dhvani_geq_set_enabled(JlwEqualizer_inner(eq), 1);
     dhvani_geq_process(JlwEqualizer_inner(eq), dbuf);
     return jlw_dsp_f32_to_buf(dhvani_buffer_samples(dbuf), buf);

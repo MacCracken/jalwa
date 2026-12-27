@@ -66,4 +66,4 @@ assert_eq(vec_get(q, 4), JLW_MPRIS_NEXT, "cmd 4 Next");
 assert_eq(vec_get(q, 5), JLW_MPRIS_PREVIOUS, "cmd 5 Previous");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

@@ -1,13 +1,12 @@
 # scanner.tcyr -- parity tests for src/core/scanner.cyr.
 # Ports the scanner #[test]s from rust-old/crates/jalwa-core/src/scanner.rs.
-# DROPPED: scan_directory_with_wav + scan_file_and_convert (need a shravan WAV
-# duration probe; the tarang probe + shravan tag path are stubbed).
+# scan_directory_with_wav + scan_file_and_convert are in scanner_probe.tcyr.
 
 include "src/error.cyr"
 include "src/core/types.cyr"
 include "src/core/scanner.cyr"
 
-fn mkdir(p) { syscall(83, p, 493); return 0; }             # 493 = 0755
+fn mkdir(p) { xmkdir(p, 493); return 0; }             # 493 = 0755
 fn writef(p, c) { file_write_all(p, c, strlen(c)); return 0; }
 
 alloc_init();
@@ -98,5 +97,53 @@ mkdir("/tmp/jalwa_scan_dirs/a/b");
 var r4 = jlw_scanner_scan_directory("/tmp/jalwa_scan_dirs");
 assert_eq(JlwScanResult_dirs_walked(r4) >= 3, 1, "dirs_walked >= 3");
 
+# ---- links to directories are followed, but not back up (rust-old: follow_links + loop check) ----
+# loop/a holds a song, a link to loop and one to itself; loop/b and loop/c are links to a, made
+# before it and after it, so that one of the two is listed after a.
+test_group("links that lead back up");
+fn rm_loop() {
+    xunlink("/tmp/jalwa_scan_loop/b"); xunlink("/tmp/jalwa_scan_loop/c");
+    xunlink("/tmp/jalwa_scan_loop/a/self"); xunlink("/tmp/jalwa_scan_loop/a/up");
+    xunlink("/tmp/jalwa_scan_loop/a/song.mp3");
+    xrmdir("/tmp/jalwa_scan_loop/a"); xrmdir("/tmp/jalwa_scan_loop");
+    return 0;
+}
+rm_loop();                                     # what a run that was stopped may have left
+mkdir("/tmp/jalwa_scan_loop");
+assert_eq(sys_symlink("a", "/tmp/jalwa_scan_loop/b"), 0, "b -> a");
+mkdir("/tmp/jalwa_scan_loop/a");
+assert_eq(sys_symlink("a", "/tmp/jalwa_scan_loop/c"), 0, "c -> a");
+writef("/tmp/jalwa_scan_loop/a/song.mp3", "not really a song");
+assert_eq(sys_symlink("..", "/tmp/jalwa_scan_loop/a/up"), 0, "a/up -> ..");
+assert_eq(sys_symlink("../a", "/tmp/jalwa_scan_loop/a/self"), 0, "a/self -> ../a");
+var r5 = jlw_scanner_scan_directory("/tmp/jalwa_scan_loop");
+assert_eq(vec_len(JlwScanResult_files(r5)), 3, "the song under a, under b and under c");
+assert_eq(JlwScanResult_dirs_walked(r5), 4, "the directory itself, a, b and c");
+rm_loop();
+
+# ---- twenty levels below the scanned directory, no deeper (rust-old: max_depth(20)) ----
+# deep/d/d/.../d, 22 of them, with a song in the 19th, whose files are at level 20, and one in the 20th
+test_group("depth limit");
+fn deep_path(levels, name) {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "/tmp/jalwa_scan_deep");
+    for (var l = 0; l < levels; l = l + 1) { str_builder_add_cstr(sb, "/d"); }
+    str_builder_add_cstr(sb, name);
+    return str_cstr(str_builder_build(sb));
+}
+for (var dl = 0; dl <= 22; dl = dl + 1) { mkdir(deep_path(dl, "")); }
+writef(deep_path(19, "/in.mp3"), "x");
+writef(deep_path(20, "/out.mp3"), "x");
+var r6 = jlw_scanner_scan_directory("/tmp/jalwa_scan_deep");
+assert_eq(vec_len(JlwScanResult_files(r6)), 1, "the file at level 20 is found, the one at 21 is not");
+assert_eq(JlwScanResult_dirs_walked(r6), 21, "the directory itself and 20 levels");
+xunlink(deep_path(19, "/in.mp3")); xunlink(deep_path(20, "/out.mp3"));
+for (var du = 22; du >= 0; du = du - 1) { xrmdir(deep_path(du, "")); }
+
+xrmdir("/tmp/jalwa_scan_empty");
+xunlink("/tmp/jalwa_scan_skips/readme.txt"); xunlink("/tmp/jalwa_scan_skips/code.rs");
+xrmdir("/tmp/jalwa_scan_skips");
+xrmdir("/tmp/jalwa_scan_dirs/a/b"); xrmdir("/tmp/jalwa_scan_dirs/a"); xrmdir("/tmp/jalwa_scan_dirs");
+
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

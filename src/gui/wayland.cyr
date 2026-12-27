@@ -15,7 +15,7 @@
 # order; this file includes nothing.
 
 # ---- syscall wrappers (puka helpers, not part of the forked files) ----
-# x86-64 Linux/agnos syscall numbers: socket=41, connect=42, close=3.
+# x86-64 Linux syscall numbers: socket=41, connect=42, close=3. This file is Linux only.
 fn jlw_wl_sys_socket(dom, typ, proto) { return syscall(41, dom, typ, proto); }
 fn jlw_wl_sys_connect(fd, addr, len) { return syscall(42, fd, addr, len); }
 fn jlw_wl_sys_close(fd) { return syscall(3, fd); }

@@ -9,7 +9,7 @@ include "src/core/types.cyr"
 include "src/core/db.cyr"
 include "src/core/scanner.cyr"
 
-fn rm(path) { syscall(87, path); return 0; }
+fn rm(path) { xunlink(path); return 0; }
 
 # write a minimal 44-byte PCM WAV header (mono 16-bit); data_size drives duration.
 # store16/store32 are little-endian on x86_64, matching RIFF.
@@ -51,6 +51,22 @@ var wbuf = alloc(64);
 write_wav("/tmp/jalwa_sp.wav", 44100, 44100);
 var wn = file_read_all("/tmp/jalwa_sp.wav", wbuf, 64);
 assert_eq(jlw_detect_audio_format(wbuf, wn), 0, "RIFF/WAVE -> WAV(0)");
+# an Ogg page whose segment table and first packet are cut off is Ogg, not Opus
+memset(wbuf, 0, 64);
+memcpy(wbuf, "OggS", 4);
+store8(wbuf + 26, 1);
+memcpy(wbuf + 28, "OpusHead", 8);
+assert_eq(jlw_detect_audio_format(wbuf, 36), 6, "Ogg + OpusHead -> OPUS(6)");
+assert_eq(jlw_detect_audio_format(wbuf, 35), 3, "OpusHead cut by one byte -> OGG(3)");
+assert_eq(jlw_detect_audio_format(wbuf, 26), 3, "page header cut -> OGG(3)");
+store8(wbuf + 26, 2);
+assert_eq(jlw_detect_audio_format(wbuf, 64), 3, "the packet starts after the segment table");
+# nothing past the bytes it was given is read: 12 of them at the end of a page, and no access after it
+var guard = cyr_mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, 0 - 1, 0);
+assert_eq(cyr_mprotect(guard + 4096, 4096, 0), 0, "a page without access");
+memset(guard + 4084, 0, 12);
+memcpy(guard + 4084, "OggS", 4);
+assert_eq(jlw_detect_audio_format(guard + 4084, 12), 3, "twelve bytes of Ogg are Ogg");
 
 # ---- WAV probe end-to-end (real duration from header) ----
 test_group("WAV scan_file (real duration)");
@@ -84,6 +100,23 @@ assert_eq(f64_to(JlwMediaInfo_duration(minfo)) >= 1, 1, "duration ~1s (CBR est >
 assert_streq(JlwScannedFile_title(msf), "Probe Title", "MP3 title");
 assert_streq(JlwScannedFile_artist(msf), "Probe Artist", "MP3 artist");
 
+# ---- Opus, Vorbis, AAC, ALAC: format and codec, and the MP4 duration ----
+test_group("Ogg and MP4 scan_file");
+fn codec_of(path) { return JlwMediaInfo_audio_codec(JlwScannedFile_info(jlw_scanner_scan_file(path))); }
+fn dur_ms(path) {
+    var d = JlwMediaInfo_duration(JlwScannedFile_info(jlw_scanner_scan_file(path)));
+    if (jlw_is_finite(d) == 0) { return 0 - 1; }
+    return f64_to(f64_round(f64_mul(d, 1000.0)));
+}
+assert_eq(codec_of("tests/fixtures/probe.opus"), JLW_ACODEC_OPUS, "Opus codec");
+assert_eq(codec_of("tests/fixtures/probe_vorbis.ogg"), JLW_ACODEC_VORBIS, "Vorbis codec");
+assert_eq(codec_of("tests/fixtures/probe.aac"), JLW_ACODEC_AAC, "AAC codec (ADTS)");
+assert_eq(codec_of("tests/fixtures/probe_aac.m4a"), JLW_ACODEC_AAC, "AAC codec (MP4)");
+assert_eq(codec_of("tests/fixtures/probe_alac.m4a"), JLW_ACODEC_ALAC, "ALAC codec (MP4)");
+assert_eq(dur_ms("tests/fixtures/probe_aac.m4a"), 500, "AAC in MP4: 0.5 s, ffprobe's answer");
+assert_eq(dur_ms("tests/fixtures/probe_alac.m4a"), 250, "ALAC in MP4: 0.25 s, ffprobe's answer");
+assert_eq(dur_ms("tests/fixtures/probe.opus"), 0 - 1, "Opus: no duration without a decode");
+
 # ---- scanned_to_media_item integration (WAV, no tags -> path stem title) ----
 test_group("scanned_to_media_item");
 var item = jlw_scanner_scanned_to_media_item(wsf);
@@ -96,10 +129,9 @@ assert_eq(JlwMediaItem_art_mime(item), 0, "no album art (shravan has no picture 
 
 # ---- scan_directory end-to-end (re-enables scan_directory_with_wav) ----
 test_group("scan_directory");
-rm("/tmp/jalwa_sp_dir_a.wav"); rm("/tmp/jalwa_sp_dir_b.wav");
 # put two WAVs in a fresh dir
 var dir = "/tmp/jalwa_sp_scandir";
-syscall(83, dir, 493);                            # mkdir 0755
+xmkdir(dir, 493);                            # mkdir 0755
 write_wav("/tmp/jalwa_sp_scandir/a.wav", 44100, 44100);   # 1 s
 write_wav("/tmp/jalwa_sp_scandir/b.wav", 22050, 22050);   # 1 s
 var res = jlw_scanner_scan_directory(dir);
@@ -123,5 +155,6 @@ assert_eq(has(wsum, "Title:"), 0, "wav (untagged) has no Title line");
 
 rm("/tmp/jalwa_sp.wav"); rm("/tmp/jalwa_sp2.wav");
 rm("/tmp/jalwa_sp_scandir/a.wav"); rm("/tmp/jalwa_sp_scandir/b.wav");
+xrmdir(dir);
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

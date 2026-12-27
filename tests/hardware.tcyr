@@ -240,4 +240,4 @@ var m31 = jlw_hw_manager_new();
 assert_eq(jlw_is_err(jlw_hw_safe_eject(m31, device_id_new("nonexistent"))), 1, "Err on unknown");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

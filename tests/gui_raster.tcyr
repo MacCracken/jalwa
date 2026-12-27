@@ -18,7 +18,7 @@ include "src/gui/views.cyr"
 include "src/gui/draw.cyr"
 include "src/gui/raster.cyr"
 
-fn rm(path) { syscall(87, path); return 0; }
+fn rm(path) { xunlink(path); return 0; }
 fn fresh_plib() { rm("/tmp/jalwa_gui_raster.db"); return jlw_plib_open("/tmp/jalwa_gui_raster.db"); }
 fn eng() { return jlw_engine_new(jlw_engine_config_default()); }
 fn cat3(a, b, c) {
@@ -243,5 +243,6 @@ var muted = jlw_gui_color_to_xrgb(JLW_GUI_TEXT_MUTED);
 assert_eq(px(buf, W, 4, 4) != muted, 1, "real art rendered (box corner is cover, not the placeholder border)");
 
 rm("/tmp/jalwa_gui_raster.db");
+rm("/tmp/jalwa_gui_raster.db.ppm");
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

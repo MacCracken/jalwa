@@ -86,6 +86,11 @@ fn jlw_widgets_render_eq(sb, app) {
 #must_use
 fn jlw_widgets_render(app) {
     var sb = str_builder_new();
+    jlw_widgets_render_to(sb, app);
+    return str_cstr(str_builder_build(sb));
+}
+# the same into the caller's string builder; the run loop reuses one arena for it.
+fn jlw_widgets_render_to(sb, app) {
     var engine = JlwApp_engine(app);
     # status line (no track is loaded in any tested path).
     str_builder_add_cstr(sb, "No media loaded  [0:00 / --:--]  Vol: ");
@@ -110,5 +115,5 @@ fn jlw_widgets_render(app) {
             str_builder_add_cstr(sb, "space:play/pause  /:search  left/right:seek  up/down:nav  Enter:play  Tab:view  a:enqueue  q:quit  +/-:vol  m:mute  n/p:next/prev  r:repeat  s:shuffle  e:EQ  N:norm\n");
         }
     }
-    return str_cstr(str_builder_build(sb));
+    return 0;
 }

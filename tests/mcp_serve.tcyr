@@ -2,8 +2,8 @@
 # Oracle: rust-old/src/mcp.rs:1156-1281 run_on integration tests. Those drive
 # run_on(reader, writer) with in-memory buffers; this port tests the equivalent
 # seam jlw_mcp_process_request(line, plib, engine) -> response cstr directly,
-# one request at a time (the fd0/fd1 transport in jlw_mcp_serve is bote-free raw
-# syscalls, exercised by the manual smoke test, not unit-testable under cyrius test).
+# one request at a time, and then the transport itself (jlw_mcp_serve) with a pipe for
+# stdin and one for stdout.
 
 include "src/error.cyr"
 include "src/core/types.cyr"
@@ -17,7 +17,7 @@ include "src/ui/renderers.cyr"
 include "src/mcp.cyr"
 include "src/mcp_serve.cyr"
 
-fn rm(path) { syscall(87, path); return 0; }
+fn rm(path) { xunlink(path); return 0; }
 fn fresh_plib() { rm("/tmp/jalwa_mcpserve_test.db"); return jlw_plib_open("/tmp/jalwa_mcpserve_test.db"); }
 fn eng() { return jlw_engine_new(jlw_engine_config_default()); }
 fn contains(hay, needle) { if (strstr(hay, needle) >= 0) { return 1; } return 0; }
@@ -120,6 +120,64 @@ jlw_library_add_item(jlw_plib_library(ps), mk("Time", "Pink Floyd"));
 var rse = jlw_mcp_process_request("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"jalwa_search\",\"arguments\":{\"query\":\"floyd\"}}}", ps, eng());
 assert_eq(contains(rse, "Pink Floyd"), 1, "search finds Pink Floyd");
 
+# ---- the transport: requests on fd 0, one line of answer each on fd 1, the end at EOF ----
+test_group("serve over stdin and stdout");
+fn serve_pipes(input) {
+    var i: i32[2];
+    var o: i32[2];
+    sys_pipe(&i);
+    sys_pipe(&o);
+    sys_write(load32(&i + 4), input, strlen(input));
+    sys_close(load32(&i + 4));
+    var in0 = sys_dup(0);
+    var out1 = sys_dup(1);
+    sys_dup2(load32(&i), 0);
+    sys_dup2(load32(&o + 4), 1);
+    var r = jlw_mcp_serve(fresh_plib(), eng());
+    sys_dup2(in0, 0);
+    sys_dup2(out1, 1);
+    sys_close(in0); sys_close(out1);
+    sys_close(load32(&i)); sys_close(load32(&o + 4));
+    var got = alloc(8192);
+    var n = 0;
+    var k = sys_read(load32(&o), got, 8191);
+    while (k > 0) { n = n + k; k = sys_read(load32(&o), got + n, 8191 - n); }
+    sys_close(load32(&o));
+    store8(got + n, 0);
+    assert_eq(r, 0, "comes back at the end of its input");
+    return got;
+}
+var piped = serve_pipes("{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"initialize\"}\nnonsense\n{\"id\":9,\"method\":\"x\"}");
+var pipe_lines = 0;
+for (var pi = 0; pi < strlen(piped); pi = pi + 1) { if (load8(piped + pi) == 10) { pipe_lines = pipe_lines + 1; } }
+assert_eq(pipe_lines, 3, "three requests, three lines; the last has no newline of its own");
+assert_eq(contains(piped, "\"id\":8,\"result\":{\"protocolVersion\""), 1, "the first answer");
+assert_eq(contains(piped, "}\n{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700"), 1, "then the parse error");
+assert_eq(contains(piped, "unknown method: x\"}}\n"), 1, "then the third, which ends the output");
+
+# A track that plays on by itself, over a stand-in for the sound: it is over only once it has
+# been told to stop, and then three questions later.
+test_group("the input ends while a track plays");
+var be_started = 0;
+var be_stopped = 0;
+var be_left = 3;
+fn be_play(path, vol, eq, norm): i64 { be_started = be_started + 1; return 1; }
+fn be_done(h): i64 {
+    if (be_stopped == 0) { return 0; }
+    if (be_left == 0) { return 1; }
+    be_left = be_left - 1;
+    return 0;
+}
+fn be_stop(h): i64 { be_stopped = be_stopped + 1; return 0; }
+fn be_pos(h): i64 { return 0.0; }
+fn be_ctl(h, code, arg): i64 { return 0; }
+jlw_engine_set_audio_backend(&be_play, &be_done, &be_stop, &be_pos, &be_ctl);
+piped = serve_pipes("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"jalwa_play\",\"arguments\":{\"path\":\"tests/fixtures/probe.wav\"}}}\n");
+assert_eq(contains(piped, "\"id\":10"), 1, "the request is answered");
+assert_eq(be_started, 1, "and the track started");
+assert_eq(be_stopped, 1, "the end of the input stops it");
+assert_eq(be_left, 0, "and the server waits until it has stopped");
+
 rm("/tmp/jalwa_mcpserve_test.db");
 var rcode = assert_summary();
-syscall(60, rcode);
+syscall(SYS_EXIT, rcode);

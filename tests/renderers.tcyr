@@ -91,4 +91,4 @@ assert_eq(contains(stats, "1 playlists"), 1, "1 playlists");
 assert_eq(contains(stats, "7:00"), 1, "total 7:00");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

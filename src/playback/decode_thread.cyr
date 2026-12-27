@@ -2,9 +2,8 @@
 # Ports rust-old/crates/jalwa-playback/src/decode_thread.rs. L2: depends on
 # error.cyr + core/types.cyr (PlaybackState) + playback/dsp.cyr (JlwAudioBuffer).
 #
-# The decode_loop itself is tarang-gated (FileDecoder/AudioOutput/resample/mix)
-# and is STUBBED -- real decode/playback unblocks when a Cyrius tarang lands.
-# The tarang-independent protocol (EngineCommand/EngineEvent/DecodeStatus) +
+# The decode_loop itself is a stub: jalwa's playback thread is jlw_audio_play_worker in
+# playback/audio.cyr, over shravan. The protocol (EngineCommand/EngineEvent/DecodeStatus) +
 # apply_volume port faithfully and are fully tested.
 
 # ---- EngineCommand -> codes (payloads threaded via the command struct) ----
@@ -111,8 +110,7 @@ fn jlw_dt_apply_volume(buf, gain) {
     return jlw_audio_buffer_new(scaled, JlwAudioBuffer_channels(buf), JlwAudioBuffer_sample_rate(buf));
 }
 
-# decode_loop: STUB (tarang FileDecoder/AudioOutput). Real decode unblocks with
-# a Cyrius tarang. Signature preserved for the engine facade to call.
+# decode_loop: a stub with the Rust version's signature. Nothing calls it (see the top).
 fn jlw_dt_decode_loop(path, cmd_chan, status, event_chan, config, near_end_ms) {
-    return 0;   # no-op until tarang lands
+    return 0;
 }

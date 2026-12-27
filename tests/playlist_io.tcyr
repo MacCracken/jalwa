@@ -44,7 +44,7 @@ fn write_file(path, content) {
 # remove a file if present (SYS_unlink = 87 on x86_64 Linux) so fixed temp
 # paths start fresh across runs.
 fn rm(path) {
-    syscall(87, path);
+    xunlink(path);
     return 0;
 }
 
@@ -142,4 +142,4 @@ assert_streq(rbuf, "#EXTM3U", "content is #EXTM3U");
 rm(tmp7);
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

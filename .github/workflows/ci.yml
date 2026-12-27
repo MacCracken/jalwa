@@ -29,8 +29,11 @@ jobs:
           set -e
           CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
           echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          # Downloaded first, then run: in a pipe into `sh`, a failed download is an empty script
+          # that succeeds, and the job stops a step later at `cyrius: not found`.
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Resolve dependencies
@@ -40,6 +43,15 @@ jobs:
         run: |
           mkdir -p build
           cyrius build src/main.cyr build/${{ github.event.repository.name }}
+
+      - name: Build for AGNOS
+        # The same program for its other target. `cyrius build` refuses a call that target's
+        # stdlib does not have.
+        run: cyrius build --agnos src/main.cyr build/${{ github.event.repository.name }}-agnos
+
+      - name: No system calls by number
+        # A number written by hand is right for one target only, and no build says so.
+        run: sh scripts/check-raw-syscalls.sh
 
       - name: Test
         # v5.6.28: bare `cyrius test` picks up the [build].test entry

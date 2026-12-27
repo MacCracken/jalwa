@@ -7,6 +7,10 @@
 > [ADR 0004](004-real-album-art-via-chitra.md) — jalwa now extracts embedded covers from
 > tags and decodes them via `chitra`. The rest of this ADR (audio probe via shravan,
 > art *not stored in the DB*) still holds.
+>
+> **Update (2026-12-26, 1.6.0):** an M4A/MP4 file's codec (AAC or ALAC) and duration come from
+> shravan's `mp4_track_info` when the `moov` box is in the header read, and Opus is told from
+> Vorbis. `mp3_init()` is no longer called first: shravan 2.12.7 builds its tables itself.
 
 ## Context
 

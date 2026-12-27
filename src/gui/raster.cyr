@@ -63,7 +63,6 @@ fn jlw_gui_clip_set(x, y, w, h) {
 
 # ---- primitives (all clipped to the clip rect AND the fb bounds) ----
 
-#inline
 fn jlw_gui_fb_plot(buf, fbw, fbh, x, y, xrgb) {
     if (x < 0) { return 0; }
     if (y < 0) { return 0; }

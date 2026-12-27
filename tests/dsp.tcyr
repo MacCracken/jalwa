@@ -155,6 +155,47 @@ var outs = jlw_dsp_eq_process(eqs, bufs);
 assert_eq(JlwAudioBuffer_channels(outs), 2, "stereo channels");
 assert_eq(JlwAudioBuffer_num_frames(outs), 4800, "4800 frames");
 
+# ---- a buffer dhvani refuses, or no memory for the copy: the sound as it is (ADR 0005) ----
+fn eq_for(rate) {
+    var eq = jlw_dsp_eq_new(rate);
+    DhGraphicEqSettings_set_enabled(jlw_dsp_eq_settings(eq), 1);
+    dhvani_geq_settings_set_band(jlw_dsp_eq_settings(eq), 5, 6.0);
+    jlw_dsp_eq_update_coefficients(eq);
+    return eq;
+}
+fn untouched(samples, channels, rate) {
+    var b = make_buf(samples, channels, rate);
+    if (f64_eq(JlwLoudnessInfo_gain(jlw_dsp_analyze_loudness(b)), 1.0) == 0) { return 0; }
+    if (jlw_dsp_eq_process(eq_for(rate), b) != b) { return 0; }
+    return 1;
+}
+test_group("a buffer dhvani refuses");
+assert_eq(untouched(consts(1000, 0.5), 1, 768001), 1, "over 768 kHz");
+assert_eq(untouched(consts(1001, 0.5), 2, 48000), 1, "a part of a frame");
+assert_eq(untouched(consts(1000, 0.5), 0, 48000), 1, "no channel");
+assert_eq(untouched(consts(1000, 0.5), 1, 768000), 0, "768 kHz is taken");
+assert_eq(untouched(consts(1000, 0.5), 2, 48000), 0, "whole frames are taken");
+
+test_group("no memory for the copy");
+var mb = make_buf(consts(1000, 0.5), 1, 48000);
+var meq = eq_for(48000);
+alloc_push(arena_allocator(4096));             # the copy is 8,000 bytes
+var small_eq = jlw_dsp_eq_process(meq, mb);
+var small_gain = JlwLoudnessInfo_gain(jlw_dsp_analyze_loudness(mb));
+var small_norm = jlw_dsp_normalize(mb, 0.5);
+alloc_pop();
+alloc_push(arena_allocator(65536));
+var large_eq = jlw_dsp_eq_process(meq, mb);
+var large_gain = JlwLoudnessInfo_gain(jlw_dsp_analyze_loudness(mb));
+var large_norm = jlw_dsp_normalize(mb, 0.5);
+alloc_pop();
+assert_eq(small_eq == mb, 1, "no equalizer");
+assert_eq(small_gain, 1.0, "no gain found");
+assert_eq(small_norm == mb, 1, "no normalizer");
+assert_eq(large_eq != mb, 1, "with memory, the equalizer");
+assert_eq(f64_to(f64_mul(large_gain, 1000.0)), 250, "the gain, 0.125 / 0.5");
+assert_eq(vec_get(jlw_dsp_buf_to_f32(large_norm), 999), 0.25, "and the normalizer");
+
 # ---- presets ----
 test_group("preset names list");
 var pcount = dhvani_geq_preset_count();
@@ -207,4 +248,4 @@ for (var i = 0; i < 50; i = i + 1) { dhvani_gs_smooth(gs, 0.5); }
 assert_eq(f64_lt(f64_abs(f64_sub(dhvani_gs_current(gs), 0.5)), 0.01), 1, "converges to 0.5");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

@@ -1,8 +1,10 @@
-# audio_decode.tcyr -- tests for the testable seam of src/playback/audio.cyr:
-# jlw_audio_decode (shravan decode via jalwa's own format dispatch) and
-# jlw_audio_f64_to_i16 (sample conversion). The vani output loop
-# (jlw_audio_play_file) needs a real device -> smoke-tested via the binary, not here.
-# Fixtures: tests/fixtures/probe.{wav,flac,mp3} (all 440Hz mono @ 44100).
+# audio_decode.tcyr -- tests for the front half of src/playback/audio.cyr: jlw_audio_decode
+# (shravan decode via jalwa's own format dispatch), what the equalizer and the normalizer make
+# of a decoded track, a damaged one included, and jlw_audio_f64_to_i16 (sample conversion). The
+# output (jlw_audio_play_file) runs in audio_sink.tcyr, over a stand-in sound card.
+# Fixtures: tests/fixtures/probe.{wav,flac,mp3} (all 440Hz mono @ 44100), and the first half
+# or quarter second of probe.flac as made by ffmpeg 9.1: probe_aac.m4a, probe.aac (AAC-LC),
+# probe_alac.m4a, probe.opus, probe_vorbis.ogg.
 
 include "src/error.cyr"
 include "src/core/types.cyr"
@@ -41,8 +43,52 @@ assert_eq(mdr > 0, 1, "mp3 decode ok");
 assert_eq(fmtinfo_sample_rate(decode_result_info(mdr)), 44100, "mp3 rate 44100");
 assert_eq(vec_len(decode_result_samples(mdr)) > 40000, 1, "mp3 ~1s of samples");
 
+# ---- AAC, ALAC, Opus: the length and the sound, against what ffmpeg decodes ----
+# rising zero crossings count the tone's cycles; the RMS is in thousandths.
+fn dec(path) { return decode_result_samples(jlw_audio_decode(path)); }
+fn cycles(v, from, count) {
+    var c = 0;
+    for (var i = from + 1; i < from + count; i = i + 1) {
+        if (f64_lt(vec_get(v, i - 1), 0.0) == 1 && f64_ge(vec_get(v, i), 0.0) == 1) { c = c + 1; }
+    }
+    return c;
+}
+fn rms_1000(v) {
+    var s = 0.0;
+    var n = vec_len(v);
+    for (var i = 0; i < n; i = i + 1) { s = f64_add(s, f64_mul(vec_get(v, i), vec_get(v, i))); }
+    return f64_to(f64_mul(f64_sqrt(f64_div(s, f64_from(n))), 1000.0));
+}
+fn within(a, b, tol) { if (a - b <= tol && b - a <= tol) { return 1; } return 0; }
+fn tone_ok(path, rate, frames, tol) {
+    var dr = jlw_audio_decode(path);
+    assert_eq(dr > 0, 1, path);
+    if (dr <= 0) { return 0; }
+    assert_eq(fmtinfo_sample_rate(decode_result_info(dr)), rate, "sample rate");
+    assert_eq(fmtinfo_channels(decode_result_info(dr)), 1, "mono");
+    var v = decode_result_samples(dr);
+    assert_eq(within(vec_len(v), frames, tol), 1, "as many samples as ffmpeg gives");
+    # 0.2 s of a 440 Hz tone is 88 cycles; the first 40 ms are left out, because an ADTS stream
+    # starts with the encoder's 1,024 samples of run-in
+    assert_eq(within(cycles(v, rate / 25, rate / 5), 88, 1), 1, "440 Hz");
+    assert_eq(within(rms_1000(v), 88, 3), 1, "as loud as ffmpeg's decode, RMS 0.088");
+    return 0;
+}
+test_group("AAC, ALAC and Opus decode");
+tone_ok("tests/fixtures/probe_aac.m4a", 44100, 22050, 0);
+tone_ok("tests/fixtures/probe_alac.m4a", 44100, 11025, 0);
+tone_ok("tests/fixtures/probe.aac", 44100, 23552, 1024);
+tone_ok("tests/fixtures/probe.opus", 48000, 24000, 0);
+# ALAC is lossless: the samples are probe.flac's own
+var alac = dec("tests/fixtures/probe_alac.m4a");
+var flac = dec("tests/fixtures/probe.flac");
+var alac_same = 0;
+for (var ai = 0; ai < vec_len(alac); ai = ai + 1) { if (vec_get(alac, ai) == vec_get(flac, ai)) { alac_same = alac_same + 1; } }
+assert_eq(alac_same, 11025, "ALAC gives the FLAC's samples, bit for bit");
+
 # ---- unknown/undecodable path ----
 test_group("decode failure");
+assert_eq(jlw_audio_decode("tests/fixtures/probe_vorbis.ogg"), 0, "Vorbis -> 0, shravan has no decoder");
 assert_eq(jlw_audio_decode("/nonexistent.flac"), 0, "missing file -> 0");
 
 # ---- f64 -> i16 conversion (volume + clamp) ----
@@ -108,6 +154,14 @@ for (var i = 200; i < 400; i = i + 1) {
     if (f64_to(f64_mul(f64_abs(f64_sub(vec_get(eqd, i), vec_get(es, i))), 1000.0)) > 0) { changed = 1; }
 }
 assert_eq(changed, 1, "EQ actually altered the audio");
+# the same sound in each of six channels: every one comes out as the mono one did
+var es6 = vec_new();
+for (var i = 0; i < vec_len(es); i = i + 1) { for (var c = 0; c < 6; c = c + 1) { vec_push(es6, vec_get(es, i)); } }
+var eqd6 = jlw_audio_apply_eq(es6, 6, 44100, eqs);
+var unlike = 0;
+for (var i = 0; i < vec_len(eqd6); i = i + 1) { if (vec_get(eqd6, i) != vec_get(eqd, i / 6)) { unlike = unlike + 1; } }
+assert_eq(vec_len(eqd6), 6 * vec_len(es), "5.1: same sample count");
+assert_eq(unlike, 0, "and the EQ reached all six channels");
 
 # ---- loudness-normalize (upfront, jlw_audio_apply_normalize) ----
 test_group("normalize apply");
@@ -123,5 +177,129 @@ for (var i = 200; i < 400; i = i + 1) {
 }
 assert_eq(nchanged, 1, "normalize altered the audio");
 
+# ---- a damaged sample costs itself and not the track (ADR 0005) ----
+# writes a WAV file with the first `bytes` of `data` in it. Its header promises `said` bytes.
+var BAD = "/tmp/jalwa_audio_decode.wav";
+fn put_wav(rate, channels, bits, data, bytes, said) {
+    var h = alloc(44 + bytes);
+    memcpy(h, "RIFF", 4);
+    store32(h + 4, 36 + said);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    store32(h + 16, 16);
+    store16(h + 20, 1);                        # integers
+    if (bits == 64) { store16(h + 20, 3); }    # floats
+    store16(h + 22, channels);
+    store32(h + 24, rate);
+    store32(h + 28, rate * channels * bits / 8);
+    store16(h + 32, channels * bits / 8);
+    store16(h + 34, bits);
+    memcpy(h + 36, "data", 4);
+    store32(h + 40, said);
+    memcpy(h + 44, data, bytes);
+    var fd = file_open(BAD, 577, 420);
+    file_write(fd, h, 44 + bytes);
+    file_close(fd);
+    return 0;
+}
+# a tenth of a second of a 1 kHz square wave at 0.25, so its RMS is 0.25 and the normalizer's
+# gain, which is for an RMS of 0.125, one half
+const SQ = 4800;
+var sq = alloc(SQ * 8);
+fn square(i) { if (i % 48 < 24) { return 0.25; } return f64_neg(0.25); }
+for (var i = 0; i < SQ; i = i + 1) { store64(sq + i * 8, square(i)); }
+fn apart(a, b, limit) { return 1 - f64_lt(f64_abs(f64_sub(a, b)), limit); }   # 1 for a NaN too
+
+var kilo = dhvani_geq_settings_default();
+dhvani_geq_settings_set_band(kilo, 5, 6.0);    # 1 kHz
+DhGraphicEqSettings_set_enabled(kilo, 1);
+put_wav(48000, 1, 64, sq, SQ * 8, SQ * 8);
+var sound = jlw_audio_apply_eq(dec(BAD), 1, 48000, kilo);
+
+# decode the square wave with `bits` as its sample `at`. 1 when that sample comes back as `want`
+# and all others as they were.
+fn mended_at(at, bits, want) {
+    store64(sq + at * 8, bits);
+    put_wav(48000, 1, 64, sq, SQ * 8, SQ * 8);
+    store64(sq + at * 8, square(at));
+    var v = dec(BAD);
+    if (vec_len(v) != SQ) { return 0; }
+    for (var i = 0; i < SQ; i = i + 1) {
+        var w = square(i);
+        if (i == at) { w = want; }
+        if (vec_get(v, i) != w) { return 0; }
+    }
+    return 1;
+}
+fn mended(bits, want) { return mended_at(SQ / 2, bits, want); }
+# how many samples of the file last written are not what they are without the damage: the
+# normalizer's within a thousandth, the equalizer's from 20 ms after it
+fn lost_normalized() {
+    var v = jlw_audio_apply_normalize(dec(BAD), 1, 48000, 1);
+    var c = 0;
+    for (var i = 0; i < SQ; i = i + 1) { c = c + apart(vec_get(v, i), f64_mul(square(i), 0.5), 0.001); }
+    return c;
+}
+fn lost_equalized() {
+    var v = jlw_audio_apply_eq(dec(BAD), 1, 48000, kilo);
+    var c = 0;
+    for (var i = SQ / 2 + 960; i < SQ; i = i + 1) { c = c + apart(vec_get(v, i), vec_get(sound, i), 0.001); }
+    return c;
+}
+fn no_sound(bits, what) {
+    assert_eq(mended(bits, 0.0), 1, what);
+    assert_eq(lost_normalized(), 1, "  normalized, it is the only sample lost");
+    assert_eq(lost_equalized(), 0, "  and the equalizer goes on behind it");
+    return 0;
+}
+test_group("a sample that is no sound");
+no_sound(0x7FF8000000000000, "NaN is read as 0");
+no_sound(0xFFF8000000000000, "-NaN");
+no_sound(0x7FF0000000000001, "a signalling NaN");
+no_sound(0x7FF0000000000000, "+infinity");
+no_sound(0xFFF0000000000000, "-infinity");
+no_sound(0x7E37E43C8800759C, "1e300");
+no_sound(0x41F0000000000000, "2^32");
+no_sound(0xC1F0000000000000, "-2^32");
+assert_eq(mended_at(0, 0x7FF8000000000000, 0.0), 1, "a NaN at the start");
+assert_eq(mended_at(SQ - 1, 0x7FF8000000000000, 0.0), 1, "and at the end");
+assert_eq(mended(0x41EFFFFFFFFFFFFF, 0x41EFFFFFFFFFFFFF), 1, "just under 2^32 is kept");
+assert_eq(mended(0xC1E0000000000000, 0xC1E0000000000000), 1, "-2^31, an integer written as a float, is kept");
+assert_eq(mended(f64_neg(5.0), f64_neg(5.0)), 1, "-5.0 is kept");
+assert_eq(mended(1, 1), 1, "the smallest number is kept");
+
+# ---- a file that breaks off in the middle of a frame ----
+# `frames` frames of 16-bit sound, each channel at a level of its own, `cut` bytes short. 1 when
+# the whole frames come back, as they were, and the equalizer gives as many samples.
+fn cut_short(channels, frames, cut, want) {
+    var n = frames * channels;
+    var d = alloc(n * 2);
+    for (var i = 0; i < n; i = i + 1) { store16(d + i * 2, 4096 * (i % channels + 1)); }
+    put_wav(48000, channels, 16, d, n * 2 - cut, n * 2);
+    var v = dec(BAD);
+    if (vec_len(v) != want * channels) { return 0; }
+    for (var i = 0; i < vec_len(v); i = i + 1) {
+        if (f64_eq(vec_get(v, i), f64_div(f64_from(i % channels + 1), 8.0)) == 0) { return 0; }
+    }
+    var e = jlw_audio_apply_eq(v, channels, 48000, kilo);
+    if (e == v || vec_len(e) != vec_len(v)) { return 0; }
+    return f64_gt(f64_abs(vec_get(e, 0)), 0.05);
+}
+test_group("a file that is cut off");
+assert_eq(cut_short(2, 100, 0, 100), 1, "stereo, whole");
+assert_eq(cut_short(2, 100, 1, 99), 1, "one byte short: one frame less");
+assert_eq(cut_short(2, 100, 2, 99), 1, "one sample short");
+assert_eq(cut_short(2, 100, 3, 99), 1, "three bytes short");
+assert_eq(cut_short(2, 100, 4, 99), 1, "one frame short");
+assert_eq(cut_short(6, 10, 2, 9), 1, "5.1, one sample short");
+assert_eq(cut_short(6, 10, 10, 9), 1, "5.1, five samples short");
+assert_eq(cut_short(1, 100, 1, 99), 1, "mono, one byte short");
+
+test_group("a sample rate the equalizer cannot take");
+put_wav(768001, 1, 16, sq, 200, 200);
+var fast = dec(BAD);
+assert_eq(vec_len(fast), 100, "it decodes");
+assert_eq(jlw_audio_apply_eq(fast, 1, 768001, kilo) == fast, 1, "and is played without the equalizer");
+xunlink(BAD);
+
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

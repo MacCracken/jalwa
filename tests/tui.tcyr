@@ -1,6 +1,6 @@
 # tui.tcyr -- parity tests for src/ui/tui.cyr (input handlers).
 # Ports the handle_normal_input / handle_search_input / handle_mpris_command
-# #[test]s from jalwa-ui/src/tui.rs. The run() event loop is deferred (no test).
+# #[test]s from jalwa-ui/src/tui.rs. The run() event loop is tested in tui_pty.tcyr.
 
 include "src/error.cyr"
 include "src/core/types.cyr"
@@ -11,6 +11,7 @@ include "src/playback/decode_thread.cyr"
 include "src/playback/engine.cyr"
 include "src/playback/mpris.cyr"
 include "src/ui/app.cyr"
+include "src/ui/widgets.cyr"
 include "src/ui/tui.cyr"
 
 fn cstr3(a, b, c) {
@@ -20,7 +21,7 @@ fn cstr3(a, b, c) {
     store8(d + la + lb + lc, 0);
     return d;
 }
-fn rm(path) { syscall(87, path); return 0; }
+fn rm(path) { xunlink(path); return 0; }
 fn make_item(title, artist) {
     var it = jlw_media_item_new(cstr3("/music/", title, ".flac"), title, JLW_MEDIA_AUDIO, JLW_FMT_FLAC);
     JlwMediaItem_set_artist(it, artist);
@@ -213,4 +214,4 @@ assert_eq(load64(cprev), 0, "prev empty queue -> no current");
 
 rm("/tmp/jalwa_tui_test.db");
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

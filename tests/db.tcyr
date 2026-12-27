@@ -14,7 +14,7 @@ fn cstr3(a, b, c) {
     store8(dst + total, 0);
     return dst;
 }
-fn rm(path) { syscall(87, path); return 0; }
+fn rm(path) { xunlink(path); return 0; }
 fn is_some_epoch(e) { if (e == (0 - 1)) { return 0; } return 1; }
 
 # make_test_item(title, artist): path "/music/{title}.flac", album "Album",
@@ -167,5 +167,21 @@ assert_eq(jlw_plib_remove_item(plib10, id10), 1, "removed");
 assert_eq(jlw_library_items_len(jlw_plib_library(plib10)), 0, "empty");
 rm(t10);
 
+# ---- open_library_at makes the directories above the file (Rust's open_library_at_creates_dir) ----
+test_group("open_library_at");
+var deep = "/tmp/jalwa_db_deep/a/b/library.db";
+rm(deep);
+assert_eq(jlw_plib_open(deep), 0, "without the directories the library does not open");
+var plib11 = jlw_open_library_at(deep);
+assert_eq(plib11 != 0, 1, "opened");
+assert_eq(file_exists(deep), 1, "the file is there");
+assert_eq(jlw_open_library_at(deep) != 0, 1, "and opens again now that they exist");
+assert_eq(jlw_open_library_at("/dev/null/jalwa/library.db"), 0, "0 when they cannot be made");
+assert_eq(sys_chdir("/tmp"), 0, "in /tmp");
+assert_eq(jlw_open_library_at("jalwa_db_here.db") != 0, 1, "a bare file name needs no directory");
+rm("/tmp/jalwa_db_here.db");
+rm(deep);
+xrmdir("/tmp/jalwa_db_deep/a/b"); xrmdir("/tmp/jalwa_db_deep/a"); xrmdir("/tmp/jalwa_db_deep");
+
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

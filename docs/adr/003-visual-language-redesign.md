@@ -3,6 +3,9 @@
 **Status**: Accepted
 **Date**: 2026-07-12
 
+> **Update (2026-12-26, 1.6.0):** the window's loop has a test now, over a stand-in window
+> (`tests/gui_present.tcyr`). What a compositor shows of a theme still takes a live one to see.
+
 ## Context
 
 `rust-old/crates/jalwa-gui/src/theme.rs` defined one "AGNOS-standard" dark

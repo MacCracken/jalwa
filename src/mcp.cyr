@@ -2,8 +2,7 @@
 # L4: depends on error.cyr + core/types.cyr + core/{db,playlist_io}.cyr +
 # playback/engine.cyr + ai/reco.cyr + ui/renderers.cyr.
 #
-# The stdio JSON-RPC loop (run_on) is tokio+bote and DEFERRED (wire to
-# dist/bote.cyr when the transport lands). The 8 tool handlers + dispatch +
+# The stdio JSON-RPC loop (run_on) is in mcp_serve.cyr. The 8 tool handlers + dispatch +
 # response helpers port faithfully. A tool response is modeled as
 # {text, is_error}; the MCP {"content":[{"type":"text","text":...}]} envelope is
 # built by jlw_mcp_response_to_json for the transport. Tool args arrive as a JSON
@@ -130,7 +129,7 @@ fn jlw_mcp_tool_pause(engine) {
 }
 
 fn jlw_mcp_tool_status(engine) {
-    jlw_engine_poll_events(engine);
+    var evs = jlw_engine_poll_events(engine);   # a finished track turns the state to Stopped
     return jlw_mcp_ok(jlw_mcp_status_text(engine));
 }
 

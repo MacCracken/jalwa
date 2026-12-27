@@ -1,12 +1,12 @@
 # playback/engine.cyr -- the PlaybackEngine facade (was jalwa-playback/src/lib.rs).
 # L2: depends on error.cyr + core/types.cyr (PlaybackState/Status) + the dhvani
-# dist (EqSettings). Orchestrates the decode thread + tarang probe.
+# dist (EqSettings). Playback runs through the audio-backend seam below, on the thread
+# that playback/audio.cyr starts.
 #
-# The decode thread is STUBBED (see decode_thread.cyr), so the channel handles
-# (cmd_tx/decode_status/event_rx/video_frame_rx) are always 0 (None) and the
-# command sends are no-ops -- exactly the Rust `if let Some(tx)` guards. The
-# state-management surface (config/volume/mute/EQ/normalize/state/status/
-# format_duration) ports faithfully; play/open are stubbed to their error paths.
+# The Rust version's channels to its decode thread (cmd_tx/decode_status/event_rx/
+# video_frame_rx) are not used: they are always 0 (None), as its `if let Some(tx)`
+# guards allow. The state-management surface (config/volume/mute/EQ/normalize/state/
+# status/format_duration) ports faithfully; open does not probe the file.
 
 # ---- EngineConfig ----
 #derive(accessors)
@@ -25,7 +25,7 @@ fn jlw_engine_config_default() {
 struct JlwPlaybackEngine {
     config; state; current_path; position; duration; volume; muted;
     eq_settings; normalize_enabled; cmd_tx; decode_status; event_rx;
-    is_video; video_frame_rx; play_handle;
+    is_video; video_frame_rx; play_handle; no_events;
 }
 
 # ---- audio-backend seam ----
@@ -69,6 +69,7 @@ fn jlw_engine_new(config) {
     JlwPlaybackEngine_set_is_video(e, 0);
     JlwPlaybackEngine_set_video_frame_rx(e, 0);
     JlwPlaybackEngine_set_play_handle(e, 0);       # None (no active playback thread)
+    JlwPlaybackEngine_set_no_events(e, vec_new());
     return e;
 }
 
@@ -163,6 +164,17 @@ fn jlw_engine_stop(e) {
     JlwPlaybackEngine_set_position(e, 0);
     return 0;
 }
+# shutdown(): stop, and wait until the playback thread has closed its sink, a second at most.
+# For the end of the program, which would cut the thread off: a mishran client's shared
+# buffer is a file on Linux, and only the thread removes it.
+fn jlw_engine_shutdown(e) {
+    var h = JlwPlaybackEngine_play_handle(e);
+    jlw_engine_stop(e);
+    if (h != 0 && JLW_ENG_DONE_FP != 0) {
+        for (var i = 0; i < 200 && fncall1(JLW_ENG_DONE_FP, h) == 0; i = i + 1) { sleep_ms(5); }
+    }
+    return 0;
+}
 # seek(pos_secs): error past the end; else set position.
 fn jlw_engine_seek(e, position) {
     var d = JlwPlaybackEngine_duration(e);
@@ -232,18 +244,21 @@ fn jlw_engine_prepare_next(e, path) { return 0; }
 # poll_events(): drain playback events. With a live decode thread, emit
 # TrackFinished once the handle reports done (then clear it + go Stopped) -- the
 # source the TUI's engine-event handler advances the queue on. No thread -> empty.
+# The vec is to read, never to push to: with nothing to report it is the engine's own empty
+# vec, because the UI loops call this many times a second and the bump heap frees nothing.
 #must_use
 fn jlw_engine_poll_events(e) {
-    var evs = vec_new();
     var h = JlwPlaybackEngine_play_handle(e);
     if (h != 0 && JLW_ENG_DONE_FP != 0) {
         if (fncall1(JLW_ENG_DONE_FP, h) == 1) {
+            var evs = vec_new();
             vec_push(evs, jlw_engine_event_new(JLW_EVT_TRACK_FINISHED, 0));
             JlwPlaybackEngine_set_play_handle(e, 0);
             JlwPlaybackEngine_set_state(e, JLW_STATE_STOPPED);
+            return evs;
         }
     }
-    return evs;
+    return JlwPlaybackEngine_no_events(e);
 }
 #must_use
 fn jlw_engine_take_video_frame(e) { return 0; }   # None without a video channel

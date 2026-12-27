@@ -1,17 +1,14 @@
-# present.cyr — Wayland present shell + render loop (Wave F, Phase 3).
+# present.cyr — the render loop over a window (Wave F, Phase 3).
 #
-# ** SMOKE-ONLY / UNVERIFIED HEADLESS. ** This is the ONE jalwa layer that cannot be
-# unit-tested here: it needs a live Wayland compositor + display, absent in CI and this
-# dev box. The Wayland backend it drives (gui/wayland.cyr) is forked from puka's
-# sovereign client (itself unproven end-to-end) and can only be validated on real AGNOS.
-# Everything ELSE it wires — the draw builders (draw.cyr), rasterizer (raster.cyr), input
-# map (input.cyr), and control layer (control.cyr) — IS headless-tested; this file is the
-# thin, quarantined I/O glue. On a box with no compositor (like CI) jlw_win_open fails at
-# the socket connect and jlw_gui_run returns cleanly with a diagnostic — never a crash.
+# The window itself is one of two backends with the same jlw_win_* functions: gui/wayland.cyr
+# on Linux (forked from puka's sovereign client; it needs a live compositor, and nothing here
+# tests it) and gui/setu_present.cyr on agnos. Without a compositor jlw_win_open fails and
+# jlw_gui_run returns cleanly with a diagnostic — never a crash.
 #
-# Loop: open -> first paint -> poll(win_fd) -> dispatch { KEY: drain evdev records ->
+# Loop: open -> first paint -> wait for the window's fd -> dispatch { KEY: drain evdev records ->
 # jlw_gui_handle_key_event -> repaint | quit; RESIZE: adopt size + repaint; engine
-# TrackFinished: advance queue + repaint; CLOSE: exit }.
+# TrackFinished: advance queue + repaint; CLOSE: exit }. tests/gui_present.tcyr runs the loop
+# over a stand-in window.
 
 # Initial window size. On AGNOS the setu present path copies each whole frame through a
 # single 2 MB shm page (kernel SHM_MAX_SIZE), so W*H*4 must be <= 2 MB — 800x600 (1.92 MB)
@@ -27,15 +24,19 @@ var JLW_GUI_WIN_H = 600;
 #endif
 
 # write a cstr to stderr (fd 2).
-fn jlw_gui__eputs(s) { syscall(1, 2, s, strlen(s)); return 0; }
+fn jlw_gui__eputs(s) { sys_write(2, s, strlen(s)); return 0; }
 
-# poll(2) one fd for readability; pfd = caller's 8-byte pollfd scratch. timeout_ms < 0
-# blocks. Returns >0 ready, 0 timeout, <0 error.
-fn jlw_gui_poll_fd(pfd, fd, timeout_ms) {
-    store32(pfd, fd);
-    store16(pfd + 4, 1);          # events = POLLIN
-    store16(pfd + 6, 0);          # revents
-    return syscall(7, pfd, 1, timeout_ms);
+# How long the loop waits for the window: for ever when nothing plays, and this long while a
+# track does, because no window event says that it has ended or that another second is over.
+var JLW_GUI_TICK_MS = 250;
+
+# Wait for the window. 1 = it has something to read, 0 = the time passed or a signal came,
+# negative = the fd is gone. On agnos this needs kernel 1.57.18, the first whose epoll
+# watches a channel; before it the answer is negative.
+fn jlw_gui_wait(fd, timeout_ms) {
+    var r = fd_wait_ready(fd, 0, timeout_ms);
+    if (r == 0 - 4) { return 0; }     # -EINTR
+    return r;
 }
 
 # Rebuild the whole frame and rasterize it into the present buffer, then commit.
@@ -92,23 +93,34 @@ fn jlw_gui_pump_engine(app) {
     return changed;
 }
 
-# Run the GUI event loop over a live Wayland window. Returns 0 on clean exit, or -1 if
+# Run the GUI event loop over a live window. Returns 0 on clean exit, or -1 if
 # no display/compositor is available (jlw_win_open failed at connect).
 fn jlw_gui_run(app) {
     jlw_gui_theme_init_from_env();                      # $JALWA_THEME -> palette (default Aurora)
     if (jlw_win_open("jalwa", JLW_GUI_WIN_W, JLW_GUI_WIN_H) == 0) {
+        #ifdef CYRIUS_TARGET_AGNOS
+        jlw_gui__eputs("jalwa gui: no desktop to open a window on.\n");
+        jlw_gui__eputs("  The desktop starts it (aethersafha); from the shell there is `jalwa tui`.\n");
+        #endif
+        #ifndef CYRIUS_TARGET_AGNOS
         jlw_gui__eputs("jalwa gui: no Wayland compositor available.\n");
-        jlw_gui__eputs("  Set WAYLAND_DISPLAY and run under a live display (aethersafha on AGNOS).\n");
+        jlw_gui__eputs("  Set WAYLAND_DISPLAY and run under a live display.\n");
+        #endif
         return 0 - 1;
     }
     var win = 1;
-    var pfd[8];
     jlw_gui_present_frame(app, win);                    # first paint
+    var engine = JlwGuiApp_engine(app);
+    var second = f64_to(jlw_engine_position(engine));   # the one on the screen
     var running = 1;
     while (running == 1) {
-        if (jlw_gui_poll_fd(&pfd, jlw_win_fd(win), 0 - 1) < 0) { running = 0; }
+        var timeout = 0 - 1;
+        if (jlw_engine_state(engine) == JLW_STATE_PLAYING) { timeout = JLW_GUI_TICK_MS; }
+        var ready = jlw_gui_wait(jlw_win_fd(win), timeout);
+        if (ready < 0) { running = 0; }
         else {
-            var ev = jlw_win_poll_events(win);
+            var ev = JLW_WIN_EV_NONE;
+            if (ready == 1) { ev = jlw_win_poll_events(win); }   # it reads, and would block
             if ((ev & JLW_WIN_EV_CLOSE) != 0) { running = 0; }
             else {
                 var dirty = 0;
@@ -118,10 +130,13 @@ fn jlw_gui_run(app) {
                     else { dirty = 1; }
                 }
                 if (jlw_gui_pump_engine(app) == 1) { dirty = 1; }
+                var now = f64_to(jlw_engine_position(engine));   # the clock on the screen moves on
+                if (now != second) { second = now; dirty = 1; }
                 if (running == 1 && dirty == 1) { jlw_gui_present_frame(app, win); }
             }
         }
     }
     jlw_win_close(win);
+    jlw_engine_shutdown(engine);
     return 0;
 }

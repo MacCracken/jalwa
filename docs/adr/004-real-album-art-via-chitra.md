@@ -3,6 +3,11 @@
 **Status**: Accepted
 **Date**: 2026-07-12
 
+> **Update (2026-12-26, 1.6.0):** progressive JPEG covers decode since chitra 1.4 (jalwa 1.5.1), and
+> chitra takes interlaced and 16-bit PNG as well. A CMYK JPEG is turned into RGB as the Rust version's `image`
+> crate did, C × K / 255 on the samples as stored (`jlw_gui_art_decode`). WAV, OGG and MP4 covers
+> are still not read.
+
 ## Context
 
 [ADR 0002](002-audio-probe-via-shravan-no-album-art.md) dropped album art: the scanner

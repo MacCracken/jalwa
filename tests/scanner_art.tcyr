@@ -36,4 +36,4 @@ assert_eq(jlw_extract_cover_art("tests/fixtures/probe.wav", &l0), 0, "WAV (unsup
 assert_eq(jlw_extract_cover_art("tests/fixtures/does_not_exist.flac", &l0), 0, "missing file -> 0");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

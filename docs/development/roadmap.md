@@ -4,23 +4,23 @@
 > [`state.md`](state.md); the full plan + module ledger in
 > [`port-audit.md`](port-audit.md). This file is the *order* and the *gates*.
 
-## Status: **v1.3.0 — visual-language arc complete + real album art (P4 shipped)** ✅
+## Status: **1.6.0 — parts of the Rust version are still missing**
 
-All of jalwa-core, jalwa-playback (real audio), jalwa-ai, jalwa-ui, jalwa-gui, and
-the binary + MCP server are ported to Cyrius and green against `rust-old/`. **v1.1.0**
-shipped jalwa's **window backend for the sovereign AGNOS desktop** (aethersafha over setu).
-⛔ **The "runs as a window on AGNOS" claim is RETRACTED (2026-08-03)** — its only evidence was
-`aethersafha-jalwa-smoke.sh`, a FALSE GREEN: that smoke built its kernel with the
-`AETHERSAFHA_SETU_SELFTEST` hook, whose `net_ip = 0x7F000001` assignment is the sole reason that
-run's setu-over-TCP connect completed — on the agnos of that date, **before `net_src_for` (agnos
-1.56.34)** fixed the source-address defect. Hook and script are deleted. ⚠ Do not over-read this:
-after `net_src_for`, un-rigged setu clients *did* connect and present (QEMU `-smp 1`, 2026-08-02);
-jalwa simply was not among them. TCP-on-loopback is nonetheless retired as the display transport —
-as the **wrong primitive**, not for being broken — in favour of the agnos socket `anu` (agnos
-`planning/ipc.md` §9-§10). The backend code stands and awaits a valid proof there. The **v1.2.x design→code arc** (below) is now **complete**:
-the "Jalwa Visual Language" color system, three switchable dark themes, an in-app Settings
-picker, and every restyled surface (Now-Playing, Library, Queue, Search, Mini-player) are
-in code. What remains is the **GPU-era visualizer** layer (aurora/caustic/mandala, glass
+jalwa-core, jalwa-playback (real audio), jalwa-ai, jalwa-ui, jalwa-gui, and the binary + MCP
+server are ported to Cyrius, but not all that they did. `jalwa import` and `jalwa devices` do not
+do their work yet ([below](#commands-that-do-not-do-their-work-yet)), video (P1) and MPRIS (P2) are
+blocked, and the calls to daimon and the fingerprint kernel are stubs (`src/ai/daimon.cyr`,
+`src/ai/fingerprint.cyr`).
+
+**v1.1.0** shipped jalwa's **window backend for the sovereign AGNOS desktop** (aethersafha over setu).
+**It runs as a window on AGNOS**, seen in QEMU for 1.6.0 (2026-12-26): an ordinary agnos 1.58.2
+kernel, the desktop aethersafha 0.18.3, jalwa started by the desktop over setu's channel, the
+keyboard, search, themes, mini-player and close button, and sound from the emulated card. It has
+not run on real hardware. The claim that 1.1.0 made stays retracted: its only evidence was a kernel
+built with the `AETHERSAFHA_SETU_SELFTEST` hook. The **v1.2.x design→code arc** (below) is
+**complete**: the "Jalwa Visual Language" color system, three switchable dark themes, an in-app
+Settings picker, and every restyled surface (Now-Playing, Library, Queue, Search, Mini-player) are
+in code. What remains of the design is the **GPU-era visualizer** layer (aurora/caustic/mandala, glass
 blur, 60fps bloom), backlogged with **video** — both hard-blocked on still-Rust
 dependencies (see P1 below).
 
@@ -50,10 +50,13 @@ video (P1).
 
 ## v1.0 criteria
 
-- [x] Every non-blocked module ported and green vs `rust-old/` (function-level parity)
+- [ ] Every non-blocked module ported and green vs `rust-old/` (function-level parity). Ticked for
+      1.0.0 by mistake: `src/core/hardware.cyr` does not look for devices, and `src/ai/daimon.cyr`
+      makes no call.
 - [x] `.tcyr` suites cover the ported surface; `cyrius test` green in CI
-- [x] `jalwa` binary builds; non-blocked subcommands run end-to-end
-      (`scan · play · info · search · stats · library · export · import · devices · tui · gui · mcp`)
+- [x] `jalwa` binary builds; these subcommands run end-to-end:
+      `scan · play · info · search · stats · library · export · tui · gui · mcp`
+- [ ] `import` and `devices` too. They were ticked with the others for 1.0.0, by mistake.
 - [ ] `.bcyr` hot-path benchmarks — deferred (dhvani carries the DSP benches)
 - [ ] CHANGELOG complete from v0.1.0 — pending
 - [ ] Security audit pass — pending
@@ -64,11 +67,57 @@ video (P1).
 |---|---|
 | M0 — scaffold | `cyrius port`; 5-crate Rust workspace frozen at `rust-old/`; toolchain pinned |
 | M1 — foundations | `error.cyr`, `core/types.cyr` (domain types, enums→codes) |
-| M2 — core services | DB (patra), playlist_io, **scanner (real audio probe + tags via shravan)**, watcher, hardware |
+| M2 — core services | DB (patra), playlist_io, **scanner (real audio probe + tags via shravan)**, watcher, hardware (device list and events; it does not look for devices) |
 | M3 — playback + AI | **real decode→output** (shravan→dhvani→vani), threaded engine, transport, EQ + normalize; reco/daimon/fingerprint |
 | M4 — terminal UI | renderers, widgets, `jalwa tui` interactive run loop over darshana |
 | M5 — desktop GUI | draw-command IR → CPU rasterizer (kashi font) → control layer → **`jalwa gui`** Wayland present shell (smoke-only) |
 | M6 — binary + MCP | `jalwa mcp` (8-tool stdio JSON-RPC), full-assembly `main` |
+
+## Commands that do not do their work yet
+
+Both have been so since 1.0.0, and nothing blocks either. The usage line of `jalwa` lists
+both among the commands and does not say so.
+
+### `jalwa import` stores nothing
+`jlw_cmd_import` (`src/main.cyr`) counts the tracks of an M3U file, prints `Imported 2 tracks` and
+ends. The library is as before: `jalwa library` and `stats` show no track and no playlist, and
+`jalwa export` does not find one.
+
+The Rust version (`rust-old/src/main.rs`, `cmd_import`) made a playlist with the file's name
+without its extension. For each path that the library did not have, it scanned the path's directory
+and added the file. It put every path that the library then had into the playlist, saved it, and
+printed the name and the number of tracks.
+
+The functions are there: `jlw_load_m3u`, `jlw_library_find_by_path`, `jlw_scanner_scan_file`,
+`jlw_scanner_scanned_to_media_item`, `jlw_plib_add_item`, `jlw_playlist_new`, `jlw_playlist_add` and
+`jlw_plib_save_playlist`. A trial program that used all of them but the lookup, on an empty library, made
+a playlist of two files that `jalwa export` wrote out again. Two things to mind:
+- `main` hands `import` whatever `jlw_open_library` returns, which is 0 when the library cannot be
+  opened. It needs `jlw_need_library`, like the other commands.
+- `jlw_load_m3u` reads the first 65,536 bytes of a file and drops the rest without a word. The Rust
+  version read all of it.
+
+Until then no command makes a playlist with tracks that lasts: `jalwa_playlist`'s `add` in the MCP
+server changes the running server's copy only, as it did in the Rust version.
+
+### `jalwa devices` lists nothing
+`jlw_cmd_devices` (`src/main.cyr`) returns the fixed line `No media devices detected.`, whatever is
+plugged in. The window's Devices view (`jlw_gui_build_devices`) shows the same.
+
+The Rust version (`rust-old/src/main.rs`, `cmd_devices`) looked for devices and listed the mounted
+USB storage with name, size and mount point, and the optical drives with their state. Its window
+listed the same, told of a stick or a disc that came or went, added a mounted stick to the scan
+paths, and stopped a track whose device had gone.
+
+`src/core/hardware.cyr` has the device list, the events and the two filters
+(`jlw_hw_handle_device_info`, `jlw_hw_mounted_usb_devices`, `jlw_hw_optical_drives`), with tests. What
+looks for devices is stubs: `jlw_hw_start_monitoring`, `jlw_hw_enumerate`, `jlw_hw_poll`, the disc's
+table of contents, the tray and the eject. yukti, which the stdlib carries, has the functions for them:
+`linux_dm_enumerate` over a made-up `/sys` with a USB stick and a disc drive gave both, and the two
+filters found them. One thing to mind: yukti gives a device id, a mount point and a file system name as a
+`Str`, and `hardware.cyr` and its tests take them for C strings. In that trial
+`jlw_hw_is_on_removable_device` said no to a file on the stick, and with an id as a `Str` a second event for
+the same device added it again.
 
 ## Post-v1 backlog (priority order)
 
@@ -107,8 +156,8 @@ Wayland shell is currently **keyboard-only** — `gui/wayland.cyr` binds `wl_key
 Done: `[deps.chitra]` decodes PNG/baseline-JPEG → RGBA8; jalwa-owned FLAC `PICTURE` + ID3v2
 `APIC` extraction (`scanner.cyr jlw_extract_cover_art`); `jlw_gui_fb_blit_rgba` (nearest scale +
 alpha-over) blits decoded covers, cached load-on-demand by Uuid in `art_cache.cyr` (no DB
-persistence). Placeholder remains the no-art fallback. *Deferred:* WAV/OGG/MP4 covers;
-progressive/CMYK JPEG. Original analysis:
+persistence). Placeholder remains the no-art fallback. Progressive JPEG covers decode since
+1.5.1 (chitra 1.4), CMYK ones since 1.6.0. *Deferred:* WAV/OGG/MP4 covers. Original analysis:
 
 The image decoder is **no longer the blocker**: **`chitra`** (sibling Cyrius pkg, v0.3.0,
 `dist/chitra.cyr`) decodes PNG **and** JPEG bytes → canonical RGBA8 on the CPU —
@@ -127,15 +176,36 @@ adaptive-album-palette (cover → k-means dominant) — the CPU-feasible slice o
 ### P5 — GUI + audio polish
 - Clip-stack → multi-level (scroll viewports currently use one clip level; fine today).
 - Mid-track-live EQ + gapless playback (device-untestable / complex — decode/output/transport/EQ/normalize all done).
-- OGG / AAC / MP4 decode (shravan's `ogg_decode` errors, `mp4_decode` segfaults — excluded in v1).
+- ✅ AAC, M4A/MP4 (AAC-LC, ALAC) and Opus play since 1.6.0. **Vorbis** (`.ogg`) waits on shravan,
+  which has no decoder for it, and so does **HE-AAC**, which shravan refuses.
+- **A track's samples stay in memory.** `jlw_audio_decode` decodes a whole file into the bump heap,
+  which gives nothing back: 960 KB for each second of 48 kHz stereo (measured on a WAV file, 1.6.0),
+  so 230 MB for a track of four minutes, and the EQ and the normalizer each make a copy. A long
+  session runs the machine out of memory. The stdlib's allocation scopes (`alloc_push`) are no way
+  out, because they are refused once a thread runs. shravan's stream decoders are: decode block by
+  block, with the EQ on each block, which "mid-track-live EQ" wants as well.
+- **7.1 has no mix of its own.** `jlw_audio_mix_down` treats it by the Rust version's rule for any count but 5.1: half the
+  average of the other channels on both sides, which leaves the centre 22 dB down. ITU-style gains need an ADR.
+- **The mishran mixer takes 8,000 to 192,000 Hz** (`MSH_MIN_RATE` and `MSH_MAX_RATE` in mishran 0.6.0). While it runs, a file
+  outside of that, such as one of 352.8 or 384 kHz, does not play: the mixer refuses it, and jalwa turns to the card, which
+  the mixer holds, and says that there is no audio device. jalwa has to convert such a file before it hands it over.
+- **On AGNOS a track holds the screen until it is over.** The threads of cyrius 6.7.24 run one after
+  another there. 6.8.1 has real ones, on agnos 1.58.0 and later; it comes with the next move of the pin.
+- **On AGNOS the terminal UI asks the console for keys every 10 ms**, because cyrius 6.7.24 cannot
+  wait for them (`fd_wait_ready` answers -9 for the console until 6.8.1). Then
+  `jlw_tui_console_key` can wait like the rest.
+- The setu window keeps its 800×600; a resize from the desktop is ignored.
+- The window's seek bar stays empty, and the clock reads `0:01 / ?:??`: `jlw_engine_open` does not look up how long
+  the track is, although the library knows. With the length set, `jlw_engine_seek` also refuses to go past the end.
 
 ### P6 — Later features (carried from the Rust roadmap)
 - Streaming-service adapters (Apple Music, Spotify, Tidal, YouTube Music, SoundCloud, Bandcamp,
   local/NAS, podcasts) — OAuth2/PKCE, unified search, library merge.
 - Subtitle rendering, A/V sync (post-video). *(Audio visualizer → P7.)*
 - Playlist editor, tray/notification, shortcut help dialog.
-- AGNOS integration: zugot marketplace recipe, daimon MCP tools, agnoshi intents, compositor-level
-  mini-player window (the in-app compact mode shipped in v1.2.3).
+- AGNOS integration: an entry in the desktop's launcher (aethersafha registers puka, crab and
+  thoth), daimon MCP tools, agnoshi intents, compositor-level mini-player window (the in-app
+  compact mode shipped in v1.2.3). The zugot recipe exists (`marketplace/jalwa.cyml`).
 
 ### P7 — GPU visualizer / "theophany mode" — needs a GPU render path
 The philosophical center of the "Jalwa Visual Language" north-star (see
@@ -176,8 +246,8 @@ Before 6.6.6, a PE build's `O_TRUNC` did not truncate: rewriting a shorter playl
 longer one would have left the old tail behind, producing a playlist with stale trailing
 entries and no error anywhere. **jalwa is not exposed** — checked, not assumed: CI is
 `ubuntu-latest` only, the sole conditional in `src/` is `CYRIUS_TARGET_AGNOS`, there is no
-`CYRIUS_TARGET_WIN` / `_TARGET_PE` branch and no PE cross-bin in `cyrius.cyml`, and the 22
-raw `syscall(N, …)` sites in `src/` are Linux numbers. jalwa is an AGNOS/Linux player.
+`CYRIUS_TARGET_WIN` / `_TARGET_PE` branch and no PE cross-bin in `cyrius.cyml`. jalwa is an
+AGNOS/Linux player.
 
 Worth noting anyway because **playlist_io is a rewrite-in-place path**, which is the exact
 shape the defect ate. If a Windows target is ever proposed, these two lines are the first to
@@ -242,61 +312,20 @@ darshana ≥ 1.3.0 bundle fails to compile (`expected '=', got identifier` — m
 6.6.20 and 6.7.1; 1.2.1's bundle compiles under both, and 1.4.6 shipped it). darshana 1.3.0 is
 tested on 6.7.9.
 
+### darshana ≥ 1.8.0 wants cyrius ≥ 6.7.22 on AGNOS
+
+✅ **Cleared in 1.6.0**: the pin is `cyrius = "6.7.24"` and jalwa ships darshana 1.8.1.
+
 ## Moving the cyrius pin to 6.7.18 (1.5.1)
 
-✅ **Done in 1.5.1, with dhvani held at 2.7.2** (2026-12-04). The pin is `cyrius = "6.7.18"` and every other dependency is at its newest release. The fallback described below is what shipped; see the 1.5.1 CHANGELOG entry.
+✅ **Done in 1.5.1, with dhvani held at 2.7.2** (2026-12-04), and ✅ **dhvani is free again since
+1.6.0**, which has 2.11.6, the newest. cyrius 6.7.18 refused a program with more than 512 `#derive`
+registrations, counted over the whole compile unit; dhvani brings its synthesis stack through its own
+`[deps.*]`, and with the newest dhvani jalwa came to 524. cyrius 6.7.19 dropped the limit. The next
+one is 1,024 struct definitions in one program.
 
-⏸ **Still open: dhvani ≥ 2.8.0.** It waits on the cyrius limit below, or on dhvani letting consumers skip its synthesis dependencies.
+## Moving the cyrius pin to 6.7.24 (1.6.0)
 
-**The blocker: cycc's 512 `#derive` limit.**
-
-- cyrius 6.7.18 refuses a compile unit's 513th `#derive` registration (`too many #derive structs in one file (max 512)`).
-- The counter spans the whole unit: the entry file, the stdlib prepend and every dep bundle. Each derived struct or enum counts once.
-- jalwa's own `src/` has 46.
-- dhvani's bundle brings its entire synthesis stack (garjan, naad, goonj, svara, varna, prani, …) through its `[deps.*]`, although jalwa calls none of it. dhvani 2.11.2 and its deps register **478**.
-- So jalwa at the newest tags comes to **524** and the host build fails.
-- jalwa 1.5.0 measures 456 (56 to spare).
-
-Filed upstream: cyrius `docs/development/issues/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md`.
-
-**What was checked, ready for when it clears.** The attempt used:
-
-| dep | setu | rupa | dhvani | abaco | darshana | sankoch | shravan | chitra | vani | kashi | mishran |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| tag | 0.9.1 | 0.2.1 | 2.11.2 | 2.8.0 | 1.7.0 | 2.8.9 | 2.12.6 | 1.4.1 | 1.2.10 | 1.3.0 | 0.5.7 |
-
-Each of these pins 6.7.18 and matches dhvani 2.11.2's own set; mishran has no newer release.
-
-- **`lib/` and the lock.** The clean sequence resolved in one pass: 26 deps, 133 locked, `--verify` 133/0. `lib/` was byte-identical to the snapshot (113 files) and the bundles to their tags.
-- **New notes from `cyrius deps`, both harmless:**
-  - shravan's `bayan-json` profile is served by jalwa's stdlib `bayan`. Both are 1.11.1.
-  - nidhi asks for shravan 2.12.4; the root's 2.12.6 is used.
-- **6.7.10–6.7.18 language audit: nothing in jalwa's `src/` or `tests/` is affected.** It covered:
-  - value builtins as statements, now an error;
-  - enum and struct separators;
-  - global-redeclaration warnings;
-  - constant initializers baked into the image;
-  - directive-line tails;
-  - top-level `return`;
-  - new reserved words (none).
-
-**The fallback, which 1.5.1 shipped: hold only dhvani, at 2.7.2.**
-
-- dhvani 2.7.2 pins the same deps as 2.11.2, so everything else stays at its newest tag.
-- Checked in a scratch copy on 2026-12-04, all passing:
-  - host and `--agnos` both build;
-  - 35/35 suites, 1331 assertions;
-  - the window sizes hold (800 AGNOS, 900 host);
-  - `jalwa info` prints what 1.5.0 prints on all five fixtures.
-- It measures **510 registrations: 2 to spare.** Three new derived structs in jalwa, or a dhvani patch that adds some, breaks it again.
-- It gives up dhvani 2.8.3's graphic-EQ "restart bands on re-enable" fix and the 2.9–2.11 features (MIDI, DoP, ambisonics, G.711), none of which jalwa calls. The 2.8.3 fix may not reach jalwa anyway: jalwa skips `dhvani_geq_process` while its EQ is off rather than toggling dhvani's enabled flag (not verified).
-- dhvani 2.8.0 onward does not fit, by count.
-- 2.3.1 also fits, but needs abaco 2.7.0, because abaco 2.8.0 and naad 2.3.3 define `power_spectrum` with different parameter counts. It is strictly worse.
-
-**When it clears (dhvani to its newest):**
-- bump dhvani's tag, and the pin if the fix needs a newer cyrius;
-- `rm cyrius.lock`, `cyrius lib sync --full`, `cyrius deps`, `cyrius deps --verify`;
-- build host and `--agnos`, and run the suites;
-- re-check the window width (800/900), the O_TRUNC round-trip and `jalwa info`.
-
-The headroom is worth re-measuring at every dhvani bump. Add synthetic `#derive(accessors)` structs to `src/main.cyr` in a scratch copy and binary-search the largest number that still builds. Counting `#derive` lines in the source is off by one and misses `#ifdef` branches.
+✅ **Done in 1.6.0**, with every dependency at the newest release that a 6.7.24 program can use. See
+the 1.6.0 CHANGELOG entry. The order that ran clean in one pass: set `[package].cyrius` and the tags,
+`rm cyrius.lock`, `cyrius lib sync --full`, `cyrius deps`, `cyrius deps --verify`.

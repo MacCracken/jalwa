@@ -8,7 +8,7 @@
 # rendering + a hand-rolled CSI key decoder (see jlw_tui_run / jlw_tui_decode_key
 # at the bottom). KeyCode: printable chars ride their ASCII byte (< 256); special
 # keys use the JLW_KEY_* sentinels below. crossterm's `event::poll(50ms)` becomes
-# a raw poll(2) tick gate; ratatui's diffed draw becomes a full-screen repaint.
+# the stdlib's fd_wait_ready; ratatui's diffed draw becomes a full-screen repaint.
 
 # JLW_KEY_* special-key sentinels now live in core/types.cyr (shared by the TUI key
 # decoder and the GUI jlw_gui_key_to_action, so both resolve them regardless of includes).
@@ -203,8 +203,6 @@ fn jlw_tui_handle_mpris_command(app, cmd, payload, current_id) {
     return 0;   # Noop / unknown
 }
 
-# run(app): the event loop + terminal control -- DEFERRED (crossterm/ratatui ->
-# darshana + ui/widgets). Returns 0.
 # ---- CSI key decoder (the tested, tty-independent core) ----
 # decode a keypress from b0 + (for an ESC sequence) the introducer b1 ('[' or 'O')
 # and the sequence's FINAL byte b2 (b1/b2 = -1 when absent). Arrows (final A/B/C/D)
@@ -232,45 +230,39 @@ fn jlw_tui_decode_key(b0, b1, b2) {
     return b0;                                     # printable ASCII byte
 }
 
-# ---- raw tty I/O helpers (poll-gated so a bare read never freezes the tick) ----
-# poll(2) on a single fd. pfd = caller's reusable 8-byte pollfd; returns >0 ready.
-#must_use
-fn jlw_tui_poll_fd(pfd, fd, timeout_ms) {
-    store32(pfd, fd);
-    store16(pfd + 4, 1);         # events = POLLIN
-    store16(pfd + 6, 0);         # revents
-    return syscall(7, pfd, 1, timeout_ms);   # poll(&pfd, 1, timeout)
-}
+# ---- raw tty I/O helpers (gated on fd_wait_ready so a bare read never freezes the tick) ----
 # read one byte from fd into the caller's reusable 1-byte buffer. Returns the
-# byte (0-255), -2 on EOF (read==0), or -1 on a transient error/no-data. EOF is
-# kept distinct so the loop can quit instead of spinning (Rust's read()? errors out).
+# byte (0-255), -2 when the terminal is gone, or -1 when there is just nothing to
+# read. Gone is EOF (read==0), and also every error but -EINTR and -EAGAIN: a descriptor
+# that fails to read goes on failing. It is kept distinct so the loop can quit instead of
+# spinning (Rust's read()? errors out).
 #must_use
 fn jlw_tui_read_byte(rdbuf, fd) {
     var r = file_read(fd, rdbuf, 1);
-    if (r == 0) { return (0 - 2); }   # EOF (stdin closed)
-    if (r < 0)  { return (0 - 1); }   # EAGAIN / transient
-    return load8(rdbuf);
+    if (r > 0) { return load8(rdbuf); }
+    if (r == (0 - 4) || r == (0 - 11)) { return (0 - 1); }   # -EINTR, -EAGAIN
+    return (0 - 2);
 }
-# read a full keypress. On EOF -> JLW_KEY_EOF. On ESC, poll(0) for a CSI/SS3
-# introducer (a lone Esc must not block), then drain parameter/intermediate bytes
-# up to the final byte (0x40-0x7E) so the WHOLE sequence is consumed and no tail
+# read a full keypress. When the terminal is gone -> JLW_KEY_EOF. On ESC, look for a CSI/SS3
+# introducer without waiting (a lone Esc must not block), then drain parameter/intermediate
+# bytes up to the final byte (0x40-0x7E) so the WHOLE sequence is consumed and no tail
 # byte (e.g. the '~' of ESC[5~) leaks into the next keypress; the final byte is
 # handed to decode_key. A truncated/foreign sequence degrades to Esc.
 #must_use
-fn jlw_tui_read_key(fd, rdbuf, pfd) {
+fn jlw_tui_read_key(fd, rdbuf) {
     var b0 = jlw_tui_read_byte(rdbuf, fd);
     if (b0 == (0 - 2)) { return JLW_KEY_EOF; }
-    if (b0 < 0) { return JLW_KEY_ESC; }
+    if (b0 < 0) { return JLW_KEY_NONE; }
     if (b0 != 27) { return jlw_tui_decode_key(b0, (0 - 1), (0 - 1)); }
     # ESC: is a CSI ('[') or SS3 ('O') introducer following?
-    if (jlw_tui_poll_fd(pfd, fd, 0) <= 0) { return JLW_KEY_ESC; }   # lone Esc
+    if (fd_wait_ready(fd, 0, 0) != 1) { return JLW_KEY_ESC; }       # lone Esc
     var b1 = jlw_tui_read_byte(rdbuf, fd);
     if (b1 != 91 && b1 != 79) { return JLW_KEY_ESC; }               # not a CSI/SS3 -> treat as Esc
     # drain up to the final byte (0x40..0x7E); guard bounds a malformed stream.
     var final = (0 - 1);
     var guard = 0;
     while (final < 0 && guard < 16) {
-        if (jlw_tui_poll_fd(pfd, fd, 0) <= 0) { guard = 16; }       # sequence truncated
+        if (fd_wait_ready(fd, 0, 0) != 1) { guard = 16; }           # sequence truncated
         else {
             var c = jlw_tui_read_byte(rdbuf, fd);
             if (c < 0) { guard = 16; }
@@ -281,7 +273,54 @@ fn jlw_tui_read_key(fd, rdbuf, pfd) {
     return jlw_tui_decode_key(27, b1, final);
 }
 
-# ---- engine-event handler (forward-ready; poll_events is tarang-stubbed empty) ----
+#ifdef CYRIUS_TARGET_AGNOS
+# The agnos console cannot be waited on (cyrius 6.7.24's fd_wait_ready answers -9 there), and
+# its line-disciplined read would hold the screen until Enter. Its keys come as scancodes from
+# kbscan, which never waits; jlw_scancode_to_key (gui/input.cyr) decodes them.
+var JLW_TUI_SC_MAX = 64;
+var jlw_tui_sc: u8[64];      # the batch read last
+var jlw_tui_sc_n = 0;
+var jlw_tui_sc_pos = 0;
+
+# one console key within about timeout_ms, or JLW_KEY_NONE. Looks every 10 ms.
+fn jlw_tui_console_key(timeout_ms) {
+    var left = timeout_ms;
+    while (1 == 1) {
+        while (jlw_tui_sc_pos < jlw_tui_sc_n) {
+            var key = jlw_scancode_to_key(load8(&jlw_tui_sc + jlw_tui_sc_pos));
+            jlw_tui_sc_pos = jlw_tui_sc_pos + 1;
+            if (key != JLW_KEY_NONE) { return key; }
+        }
+        jlw_tui_sc_pos = 0;
+        jlw_tui_sc_n = sys_kbscan(&jlw_tui_sc, JLW_TUI_SC_MAX);
+        if (jlw_tui_sc_n > JLW_TUI_SC_MAX) { jlw_tui_sc_n = JLW_TUI_SC_MAX; }
+        if (jlw_tui_sc_n <= 0) {
+            jlw_tui_sc_n = 0;
+            if (left <= 0) { return JLW_KEY_NONE; }
+            sleep_ms(10);
+            left = left - 10;
+        }
+    }
+    return JLW_KEY_NONE;
+}
+#endif
+
+# the next key within timeout_ms: JLW_KEY_NONE when none came, JLW_KEY_EOF when the terminal
+# is gone.
+#must_use
+fn jlw_tui_next_key(fd, rdbuf, timeout_ms) {
+    var r = fd_wait_ready(fd, 0, timeout_ms);
+    if (r == 1) { return jlw_tui_read_key(fd, rdbuf); }
+    if (r == 0 || r == (0 - 4)) { return JLW_KEY_NONE; }            # the time passed, or a signal
+    #ifdef CYRIUS_TARGET_AGNOS
+    return jlw_tui_console_key(timeout_ms);
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return JLW_KEY_EOF;                                             # fd is not open
+    #endif
+}
+
+# ---- engine-event handler (jlw_engine_poll_events reports the end of a track, and nothing else yet) ----
 # Faithful port of tui.rs's EngineEvent match. current_id is an 8-byte slot
 # (load64/store64; 0 = None) tracking the playing item for play-count updates.
 fn jlw_tui_handle_engine_event(app, ev, current_id) {
@@ -339,18 +378,29 @@ fn jlw_tui_handle_watch_event(app, ev) {
 }
 
 # ---- the run loop ----
-# Reimplements tui.rs::run over darshana. Non-interactive (no tty) -> no-op,
-# matching darshana's agnos contract. The MPRIS drain is omitted: spawn_mpris_server
+# Reimplements tui.rs::run over darshana. Without a terminal on both ends -> no-op: keys come
+# from fd 0 and every escape goes to fd 1. The MPRIS drain is omitted: spawn_mpris_server
 # is D-Bus-stubbed, so no command source is wired to the TUI (deferred with samvada).
+#
+# SIGHUP, SIGINT and SIGTERM are read from a signalfd, so that they end the loop like 'q' and
+# the terminal is put back; their default action would leave it raw, on the alternate screen
+# and without a cursor. The signalfd is opened before the terminal is touched and before a
+# track starts a playback thread, which inherits the blocked signals. The order at the end is
+# darshana's: the line discipline first, the signalfd last, because closing it delivers
+# whatever is still pending.
 fn jlw_tui_run(app) {
     if (tty_isatty(0) == 0) { return 0; }
+    if (tty_isatty(1) == 0) { return 0; }
     var engine = JlwApp_engine(app);
-    var w = jlw_watcher_new(JlwLibrary_scan_paths(jlw_app_lib(app)));   # 0-safe below
+    var w = jlw_watcher_new(JlwLibrary_scan_paths(jlw_app_lib(app)));
     var current_id = alloc(8);
     store64(current_id, 0);
     var rdbuf = alloc(1);
-    var pfd = alloc(8);
+    # the screen is built 20 times a second, and the bump heap frees nothing: one arena,
+    # taken back after every paint.
+    var screens = arena_allocator_growable(65536);
 
+    var sfd = tty_open_signalfd(TTY_SIGMASK_EXIT);   # -1: go on without, as before
     tty_raw(0);
     tty_alt_enter();
     tty_cursor_hide();
@@ -361,41 +411,47 @@ fn jlw_tui_run(app) {
         # full-screen repaint (ratatui's diffed draw -> simple full paint)
         tty_clear();
         tty_cursor_home();
-        var screen = jlw_widgets_render(app);
-        file_write(1, screen, strlen(screen));
+        var sb = str_builder_new_a(screens);
+        jlw_widgets_render_to(sb, app);
+        var screen = str_builder_build_a(screens, sb);
+        file_write(1, str_data(screen), str_len(screen));
+        reset_via(screens);
 
-        # engine events (empty until tarang lands; drain kept for forward-compat)
+        # engine events: a finished track
         var evs = jlw_engine_poll_events(engine);
         for (var i = 0; i < vec_len(evs); i = i + 1) {
             jlw_tui_handle_engine_event(app, vec_get(evs, i), current_id);
         }
 
         # library watcher (real): auto-remove deleted media files
-        if (w != 0) {
-            if (JlwWatcher_fd(w) >= 0) {
-                var wevs = jlw_watcher_poll(w);
-                for (var j = 0; j < vec_len(wevs); j = j + 1) {
-                    jlw_tui_handle_watch_event(app, vec_get(wevs, j));
-                }
-            }
+        var wevs = jlw_watcher_poll(w);
+        for (var j = 0; j < vec_len(wevs); j = j + 1) {
+            jlw_tui_handle_watch_event(app, vec_get(wevs, j));
         }
 
-        # keyboard: 50ms tick gate; only read when a byte is actually ready.
-        # EOF (stdin closed) exits the loop instead of spinning at 100% CPU --
-        # poll reports a dead fd readable forever, so a 0-byte read must quit.
-        if (jlw_tui_poll_fd(pfd, 0, 50) > 0) {
-            var k = jlw_tui_read_key(0, rdbuf, pfd);
-            if (k == JLW_KEY_CTRL_C || k == JLW_KEY_EOF) { JlwApp_set_running(app, 0); }
-            else {
-                if (JlwApp_input_mode(app) == JLW_INPUT_SEARCH) { jlw_tui_handle_search_input(app, k); }
-                else { jlw_tui_handle_normal_input(app, k, current_id); }
+        # keyboard: wait up to 50 ms for a key, which is also the pace of the repaint.
+        # A terminal that is gone ends the loop instead of spinning at 100% CPU.
+        var k = jlw_tui_next_key(0, rdbuf, 50);
+        if (k == JLW_KEY_CTRL_C || k == JLW_KEY_EOF) {
+            JlwApp_set_running(app, 0);
+        } elif (k != JLW_KEY_NONE) {
+            if (JlwApp_input_mode(app) == JLW_INPUT_SEARCH) { jlw_tui_handle_search_input(app, k); }
+            else { jlw_tui_handle_normal_input(app, k, current_id); }
+        }
+
+        if (sfd >= 0) {
+            if (fd_wait_ready(sfd, 0, 0) == 1) {
+                tty_read_signal(sfd);            # taken off, or closing sfd would deliver it
+                JlwApp_set_running(app, 0);
             }
         }
     }
 
     tty_cooked();          # disable_raw_mode
-    tty_alt_leave();       # LeaveAlternateScreen
     tty_cursor_show();     # show_cursor
-    jlw_engine_stop(engine);
+    tty_alt_leave();       # LeaveAlternateScreen
+    jlw_engine_shutdown(engine);
+    jlw_watcher_free(w);
+    if (sfd >= 0) { tty_close_signalfd(sfd, TTY_SIGMASK_EXIT); }
     return 0;
 }

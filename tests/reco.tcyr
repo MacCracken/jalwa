@@ -137,4 +137,4 @@ assert_streq(jlw_rec_reason_display(jlw_rec_reason_new(JLW_REC_SAME_ARTIST, 0)),
 assert_streq(jlw_rec_reason_display(jlw_rec_reason_new(JLW_REC_TAGGED, "rock")), "tagged 'rock'", "tagged 'rock'");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

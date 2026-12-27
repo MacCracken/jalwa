@@ -491,6 +491,22 @@ fn jlw_plib_open(path) {
     return plib;
 }
 
+# open_library_at(path): make the directories above `path` (0755), then open it (Rust's
+# create_dir_all + PersistentLibrary::open). Returns 0 when either cannot be done.
+#must_use
+fn jlw_open_library_at(path) {
+    var n = strlen(path);
+    var last = 0;
+    for (var i = 0; i < n; i = i + 1) { if (load8(path + i) == 47) { last = i; } }
+    if (last > 0) {
+        var parent = alloc(last + 1);
+        memcpy(parent, path, last);
+        store8(parent + last, 0);
+        if (xmkdir_p(parent, 493) != 0) { return 0; }
+    }
+    return jlw_plib_open(path);
+}
+
 # Fresh-desktop fallback: an in-memory PersistentLibrary with an empty library and
 # NO backing db (db=0). Used when jlw_open_library() can't open the on-disk db — e.g.
 # a fresh AGNOS desktop that has no library dir yet — so the GUI opens with an empty

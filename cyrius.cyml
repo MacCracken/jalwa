@@ -2,9 +2,9 @@
 name = "jalwa"
 version = "${file:VERSION}"
 description = "jalwa — AI-native media player for AGNOS. Cyrius port of a 15,355-line Rust workspace (rust-old/)."
-license = "GPL-3.0-only"
+license = "AGPL-3.0-only"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 entry = "src/main.cyr"
@@ -15,34 +15,24 @@ stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "ass
 
 # mishran — the audio MIXER / routing server. jalwa streams its decoded PCM to
 # mishran (msh_client_*) so it shares the one hardware writer with every other
-# app, instead of grabbing vani directly. The client API needs `result` + `net`
-# (above). Pinned to 0.5.6 — PCM over shared memory (0.5.0) plus the app-facing
-# client's hot-path leak fix, on top of the two-proc cooperative-yield audio path
-# (msh_router_pump_nb + the transport sched_yield backoffs + the flow-control latch).
+# app, instead of grabbing vani directly. The client API needs `result` + `net` (above).
+# 0.6.0 brings msh_client_drain, without which a close cuts off the end of the sound. jalwa
+# also runs the mixer inside its own process, for a card that does not take a file's rate or
+# channel count.
 [deps.mishran]
 git = "https://github.com/MacCracken/mishran.git"
-tag = "0.5.8"
+tag = "0.6.0"
 modules = ["dist/mishran.cyr"]
 
 # setu — the AGNOS native display protocol. jalwa's agnos GUI backend
 # (src/gui/setu_present.cyr) presents its XRGB8888 raster over setu, replacing the Wayland
 # backend on agnos while Linux keeps it. Same cross-platform pattern as vani (ALSA/snd).
-# ⭐ 0.7.4 -> 0.8.8 COMPLETES the transport cutover this pin used to describe as pending.
-# TCP-on-loopback is GONE from setu (0.8.4): Linux now speaks AF_UNIX/SOCK_SEQPACKET and the
-# agnos client dials nothing at all — it is handed the `#97` channel band at spawn (0.8.0),
-# which is the `anu` replacement agnos `docs/development/planning/ipc.md` §9/§10 called for.
-# The old "over loopback:7700" claim, and the one jalwa-as-a-window run that passed only under
-# the `AETHERSAFHA_SETU_SELFTEST` kernel hook, stay retracted — they described the retired path.
-# ⚠ 0.8.5 moved the rendezvous into setu: `setu_client_connect(0)` resolves
-# explicit path > `$SETU_SOCKET` > `SETU_UNIX_PATH` (= `/tmp/setu-display.sock`). Consumers MUST
-# pass 0 — a client still dialing its own `/tmp/aethersafha-setu.sock` literal now fails every
-# connect with ENOENT. `src/gui/setu_present.cyr` passes 0 accordingly.
-# ⚠ `net` stays a live stdlib dep, but no longer for setu: 0.8.14 trimmed `dist/setu.deps` to
-# syscalls/alloc/string/fmt/io/chrono (`result`, `net`, `args` left it). mishran 0.5.7's sidecar
-# still declares `net` + `result`, and jalwa declares all three itself.
+# On agnos the client is handed the `#97` channel band when it is spawned and dials nothing.
+# `setu_client_connect(0)` asks setu for the address (explicit path > `$SETU_SOCKET` >
+# `/tmp/setu-display.sock` on Linux), so src/gui/setu_present.cyr passes 0.
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.9.1"
+tag = "0.9.2"
 modules = ["dist/setu.cyr"]
 
 # rupa — the shared desktop theme-token core (MUDRA / SHANTA). jalwa keeps its own
@@ -51,63 +41,60 @@ modules = ["dist/setu.cyr"]
 # every other app. Only the SYSTEM branch of gui/theme.cyr reads rupa_theme_*.
 [deps.rupa]
 git = "https://github.com/MacCracken/rupa.git"
-tag = "0.2.1"
+tag = "0.2.2"
 modules = ["dist/rupa.cyr"]
 
-# ⚠ dhvani is HELD at 2.7.2 (newest is 2.11.2) by cycc's 512-per-compile-unit `#derive` cap.
-# dhvani's bundle pulls its whole synthesis stack (garjan, naad, goonj, svara, varna, prani, …)
-# through its own [deps.*], although jalwa calls none of it. 2.7.2 + those deps + jalwa's 46 =
-# 510 registrations (measured), 2 to spare; 2.11.2 comes to 524 and fails. 2.7.2 pins the same
-# sibling tags as 2.11.2, so only dhvani's own code is behind. Re-measure before any bump, and
-# before adding `#derive` structs to src/ (roadmap.md, "Moving the cyrius pin to 6.7.18").
-# Upstream: cyrius docs/development/issues/2026-12-04-derive-cap-is-per-compile-unit-and-dhvani-fills-it.md
+# dhvani — the DSP (EQ, loudness). Its bundle pulls its whole synthesis stack (garjan, naad,
+# goonj, svara, varna, prani, …) through its own [deps.*], although jalwa calls none of it.
+# It needs the versions of abaco, sankoch, shravan and vani below, and cyrius 6.7.23. Until
+# 1.6.0 it was held at 2.7.2 by a limit of 512 `#derive` registrations in one program; cyrius
+# 6.7.19 dropped the limit.
 [deps.dhvani]
 git = "https://github.com/MacCracken/dhvani.git"
-tag = "2.7.2"
+tag = "2.11.6"
 modules = ["dist/dhvani.cyr"]
 
 [deps.abaco]
 git = "https://github.com/MacCracken/abaco.git"
-tag = "2.8.0"
+tag = "2.11.0"
 modules = ["dist/abaco.cyr"]
 
 [deps.darshana]
 git = "https://github.com/MacCracken/darshana.git"
-tag = "1.7.0"
+tag = "1.8.1"
 modules = ["dist/darshana.cyr"]
 
 # sankoch before shravan (shravan depends on sankoch). Audio codecs (decode/probe/
 # tags) go through shravan -- tarang is video-only.
 [deps.sankoch]
 git = "https://github.com/MacCracken/sankoch.git"
-tag = "2.8.9"
+tag = "2.10.2"
 modules = ["dist/sankoch.cyr"]
 
 [deps.shravan]
 git = "https://github.com/MacCracken/shravan.git"
-tag = "2.12.6"
+tag = "2.12.7"
 modules = ["dist/shravan.cyr"]
 
-# chitra — pure-Cyrius CPU image decoder (PNG + baseline JPEG -> RGBA8). Powers real
-# album-art blit (src/gui/raster.cyr). Stdlib-stripped: calls sankoch's crc32/zlib_decompress,
-# so it MUST resolve after [deps.sankoch] (dep order = concat order).
-# chitra 1.4.x declares sankoch 2.8.9, the same tag as jalwa's root [deps.sankoch] and the 6.7.18
-# snapshot's fold, so 1.5.0's 2.8.3-vs-2.8.7 split is gone (2.8.6's DEFLATE hardening included).
+# chitra — pure-Cyrius CPU image decoder (PNG, JPEG, BMP, GIF -> RGBA8; CMYK JPEG -> its
+# samples). Powers real album-art blit (src/gui/raster.cyr). Stdlib-stripped: calls sankoch's
+# crc32/zlib_decompress, so it MUST resolve after [deps.sankoch] (dep order = concat order).
+# Since 1.4.2 it needs sankoch 2.9.0 or later.
 [deps.chitra]
 git = "https://github.com/MacCracken/chitra.git"
-tag = "1.4.1"
+tag = "1.4.2"
 modules = ["dist/chitra.cyr"]
 
 # vani = ALSA/agnos audio OUTPUT (playback sink). Audio pipeline:
 # shravan decode -> dhvani DSP -> vani out. Not tarang (video-only).
 [deps.vani]
 git = "https://github.com/MacCracken/vani.git"
-tag = "1.2.10"
+tag = "1.3.2"
 modules = ["dist/vani.cyr"]
 
 # kashi — freestanding VGA 8x16 font-data core (zero stdlib: load8/store8 + arithmetic).
 # Provides kashi_glyph_row(font_id, ch, row) for the GUI CPU rasterizer (src/gui/raster.cyr).
 [deps.kashi]
 git = "https://github.com/MacCracken/kashi.git"
-tag = "1.3.0"
+tag = "1.5.0"
 modules = ["src/font_data.cyr"]

@@ -1,6 +1,29 @@
 # Four raw `syscall(N, …)` sites use LINUX numbers and call something else entirely on agnos
 
-**Opened** 2026-08-03 · **Status** OPEN, confirmed against kernel source · **Severity** ships today in `build/jalwa-agnos`
+**Opened** 2026-08-03 · **Status** CLOSED in 1.6.0 (2026-12-26) · **Severity** shipped in `build/jalwa-agnos` until then
+
+## What closed it
+
+No file that is built for agnos makes a system call by number any more.
+
+| # | now |
+|---|---|
+| **J1** | `jlw_open_library_at` (`src/core/db.cyr`) makes the directories with the stdlib's `xmkdir_p`, which carries the length on agnos and the mode on Linux. A library that still cannot be opened ends the command with a message; it was a null pointer |
+| **J2** | `jlw_gui_wait` (`src/gui/present.cyr`) waits with `fd_wait_ready`, which watches the desktop's channel on agnos 1.57.18 and later |
+| **J3** | `sys_read` and `sys_write` |
+| **J4** | `jlw_tui_next_key` (`src/ui/tui.cyr`) waits with `fd_wait_ready`. The agnos console cannot be waited on with cyrius 6.7.24 (it can from 6.8.1), so there the keys come from `kbscan`, which never waits, and `jlw_scancode_to_key` decodes them |
+
+`scripts/check-raw-syscalls.sh`, a step of CI, fails on a system call by number in `src/`, `programs/` and `tests/`. It
+finds all four sites in 1.5.2. `src/gui/wayland.cyr` is left out: only the Linux build includes it.
+
+**Seen** on agnos 1.58.2 in QEMU: `jalwa scan` makes its library and `jalwa stats` finds it again; `jalwa tui` is driven
+from the keyboard, arrows, Shift and search included, and quits; the window runs on aethersafha 0.18.3. Under mirshi
+1.14.0, `jalwa mcp` answers where 1.5.2 ended without an answer, and the terminal UI of 1.5.2 repainted 17,674 times in
+eight seconds and took no key.
+
+The `agnostik` part at the end is closed too: agnostik 2.0.0 asks `sys_getrandom` and has no raw number left.
+
+What follows is the issue as it was opened.
 
 ## The class
 

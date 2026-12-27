@@ -2,18 +2,17 @@
 # tarang is VIDEO-only; audio decodes through shravan and plays through vani
 # (ALSA / agnos snd band). This replaces the tarang-stubbed decode path. CLI
 # `jalwa play` uses the synchronous blocking path; jlw_audio_play_async spawns a
-# real background decode thread (cancellable, polled) -- the primitive the engine
-# will build on to play while the TUI stays live. Cyrius threads are real and the
-# bump allocator is thread-safe (process-wide CAS lock), so a decode thread and
-# the main thread can both allocate safely.
+# real background decode thread (cancellable, polled) -- what the engine plays with
+# while the TUI stays live. The bump allocator is thread-safe (process-wide CAS lock), so a
+# decode thread and the main thread can both allocate safely. ⚠ Not on agnos: the stdlib of
+# cyrius 6.7.24 runs a thread's body inside thread_create there, so a track started from the
+# TUI or the GUI holds the screen until it is over.
 #
-# Depends on core/scanner.cyr (jlw_detect_audio_format, jlw_file_size) + the
-# shravan and vani deps. dhvani DSP/EQ is available (jlw_dsp) but not yet wired
-# into the live loop -- volume is applied; EQ is a follow-up.
+# Depends on core/scanner.cyr (jlw_detect_audio_format, jlw_file_size) + playback/dsp.cyr +
+# the shravan, vani and mishran deps.
 #
-# TESTABLE seam: jlw_audio_decode (decode a fixture -> rate/channels/samples) and
-# jlw_audio_f64_to_i16 (sample conversion). SMOKE-only: jlw_audio_play_file needs
-# a real audio device (absent under cyrius test / headless CI -> returns cleanly).
+# Tests: audio_decode.tcyr (the decoders and the sample conversion) and audio_sink.tcyr (the
+# output, over a stand-in for the sound card).
 
 # shravan decoders read the F64 conversion constants (shravan_init_constants) and
 # FLAC needs its CRC tables (flac_init); mp3_decode self-inits its tables. Once.
@@ -30,8 +29,9 @@ fn jlw_audio_ensure_init() {
 # decode an audio file to a shravan decode_result (>0), or 0 on failure. Bypasses
 # shravan codec_open (its internal detect_format collides with sankoch's) by
 # dispatching on jalwa's own magic-byte detector to the per-format decoder.
-# Reads the whole file (one alloc). Supports WAV/FLAC/MP3 (shravan's OGG/AAC/MP4
-# decoders are not production-ready -- see jlw_audio_decode).
+# Reads the whole file (one alloc). Supports WAV, FLAC, MP3, Opus in Ogg, AAC in ADTS
+# and MP4/M4A with AAC-LC or ALAC. shravan has no Vorbis decoder, and refuses HE-AAC;
+# those come back as 0.
 #must_use
 fn jlw_audio_decode(path) {
     jlw_audio_ensure_init();
@@ -45,12 +45,34 @@ fn jlw_audio_decode(path) {
     if (sf == 0) { dr = wav_decode(buf, n); }   # WAV (PCM)
     if (sf == 1) { dr = flac_decode(buf, n); }  # FLAC
     if (sf == 5) { dr = mp3_decode(buf, n); }   # MP3
-    # OGG/AAC/MP4 are DELIBERATELY excluded: shravan's ogg_decode errors and
-    # mp4_decode SEGFAULTS on standard files (verified 2026-07-09) -- they are not
-    # production-ready, so those formats return "cannot decode" rather than crash.
-    # flac_init + shravan_init_constants run once in jlw_audio_ensure_init; mp3_decode self-inits.
+    if (sf == 6) { dr = ogg_decode(buf, n); }   # Opus in Ogg
+    if (sf == 7) { dr = aac_decode(buf, n); }   # AAC in ADTS frames
+    if (sf == 9) { dr = mp4_decode(buf, n); }   # MP4/M4A: AAC-LC or ALAC, the default track
+    # flac_init + shravan_init_constants run once in jlw_audio_ensure_init; the others self-init.
     if (dr <= 0) { return 0; }
+    jlw_audio_mend(decode_result_samples(dr), fmtinfo_channels(decode_result_info(dr)));
     return dr;
+}
+
+# What a damaged file must not hand on, since the equalizer and the normalizer take the whole
+# track in one piece (ADR 0005):
+#   - a sample that is no number, is infinite, or is 2^32 or more, which a WAV of floats can
+#     hold, is read as 0. Behind a filter such a sample goes on as silence, or at full scale, for
+#     long after. A real one is within 1.0 or a little over, or within 2^31 where somebody wrote
+#     32-bit integers as floats.
+#   - a last frame that is cut off is dropped, as the output does. dhvani refuses a buffer that
+#     holds a part of a frame.
+const JLW_SAMPLE_EXP_END = 0x41F;   # the exponent field of 2^32; an infinity and a NaN have 0x7FF
+fn jlw_audio_mend(samples, channels) {
+    if (channels > 1) { vec_truncate(samples, vec_len(samples) - vec_len(samples) % channels); }
+    # over the vec's own storage, a third of the time that vec_get takes for each sample
+    var p = load64(samples);
+    var end = p + vec_len(samples) * 8;
+    while (p < end) {
+        if (((load64(p) >> 52) & 0x7FF) >= JLW_SAMPLE_EXP_END) { store64(p, 0.0); }
+        p = p + 8;
+    }
+    return 0;
 }
 
 # convert `count` normalized-f64 samples starting at `start` to interleaved S16_LE
@@ -67,86 +89,249 @@ fn jlw_audio_f64_to_i16(samples, start, count, volume, out) {
 }
 
 # ---- output sink: the mishran mixer (route through the server) or direct vani ----
-# jlw_sink is a tagged handle: +0 kind (1 = mishran, 2 = vani), +8 handle. All
-# playback goes through this seam so jalwa SHARES the one hardware writer with
-# every other sounding app when a mishran server is up — falling back to a direct
-# vani device when standalone (no mixer). The mishran path streams PCM over
-# loopback:7701; the server paces us via TCP backpressure (its ring-full latch),
-# so the play loop stays real-time without a client-side timer.
-# ⛔ THAT loopback:7701 TRANSPORT IS RETIRED (2026-08-03) — retired because TCP is the wrong
-# primitive for a local wire, and because it was never HONESTLY DEMONSTRATED on agnos: mishran's
-# TCP wire inherited setu's wrong premise, and its agnos greens came from the
-# `MISHRAN_DUPLEX_SELFTEST` kernel hook assigning `net_ip = 0x7F000001` — those stay retracted.
-# ⚠ Do not read that as "it cannot work": the same `net_ip`-as-source defect that blocked it was
-# fixed by `net_src_for` (agnos 1.56.34), after which setu's own loopback wire did connect
-# un-rigged. Nobody ever re-ran the mishran path there, so its agnos standing is simply UNPROVEN
-# in both directions — and it is being replaced regardless. Treat the mixer path as unavailable on
-# agnos; jalwa falls through to the direct vani sink. Replacement is the agnos socket (`anu`) —
-# agnos `docs/development/planning/ipc.md` §9/§10. ⚠ Linux is unaffected.
+# jlw_sink is a tagged handle: +0 kind, +8 handle, +16 the stream of a converted sink, +24 a
+# block of stereo for a file that is mixed down (0 when its channels go out as they are), +32 how
+# often in a row the card has been started again (jlw_sink_restart). All playback goes through
+# this seam so jalwa SHARES the one hardware writer with every other sounding app when a mishran
+# server is up — falling back to a direct vani device when standalone (no mixer).
+#
+# The mixer takes control messages over loopback:7701 and the PCM through shared memory; it
+# answers each block once it has taken it, so the play loop stays real-time without a
+# client-side timer. (mishran 0.6.0 has played two ordinary processes on agnos 1.58.2 in QEMU.
+# jalwa's own path through it has not been run on agnos.)
+#
+# A card that does not take the file's rate or channel count gets the sound converted: agnos
+# plays 48 kHz stereo and nothing else, and many cards take no mono. That is mishran's mixer
+# once more, inside this process, with this one stream.
+#
+# mishran is stereo and has no way down from more channels: its server refuses such a stream,
+# and its mixer leaves one out without a word. So a file with more than two goes to either of
+# them mixed down (jlw_audio_mix_down). Only a card of our own that takes them all gets them.
 enum JlwSinkKind {
-    JLW_SINK_MISHRAN = 1;
-    JLW_SINK_VANI    = 2;
+    JLW_SINK_MISHRAN   = 1;    # +8 a mishran client
+    JLW_SINK_VANI      = 2;    # +8 a vani device
+    JLW_SINK_CONVERTED = 3;    # +8 a mishran router that has the device, +16 its stream
+}
+
+# One line about the sink, on stderr: stdout belongs to `jalwa mcp`'s JSON-RPC stream,
+# and playback runs on a thread beside it.
+fn jlw_audio_log(msg) { sys_write(2, msg, strlen(msg)); return 0; }
+
+const JLW_MIX_FRAMES = 1024;       # frames mixed down at a time
+
+# `stereo` = 1: the sink has two channels, and the file more.
+#must_use
+fn jlw_sink_new(kind, handle, stream, stereo) {
+    var s = alloc(40);
+    store64(s + 0, kind);
+    store64(s + 8, handle);
+    store64(s + 16, stream);
+    store64(s + 24, 0);
+    if (stereo == 1) { store64(s + 24, alloc(JLW_MIX_FRAMES * 4)); }
+    store64(s + 32, 0);
+    return s;
+}
+
+# Mix `frames` frames of `channels` (> 2) interleaved S16 samples down to stereo in `out`, as the
+# Rust version did. 5.1 follows ITU-R BS.775: the centre and the surround of each side at -3 dB,
+# without the low-frequency channel. The decoders all put 5.1 in the order FL FR FC LFE BL BR.
+# Any other count keeps its first two channels and adds half the average of the rest to both.
+# The sum is clamped, as it was there.
+fn jlw_audio_mix_down(pcm, frames, channels, out) {
+    for (var f = 0; f < frames; f = f + 1) {
+        var at = pcm + f * channels * 2;
+        var left = msh_sext_s16(load16(at));
+        var right = msh_sext_s16(load16(at + 2));
+        if (channels == 6) {
+            var centre = msh_sext_s16(load16(at + 4));
+            left = left + (centre + msh_sext_s16(load16(at + 8))) * 46341 / 65536;     # 1/sqrt(2)
+            right = right + (centre + msh_sext_s16(load16(at + 10))) * 46341 / 65536;
+        } else {
+            var rest = 0;
+            for (var c = 2; c < channels; c = c + 1) { rest = rest + msh_sext_s16(load16(at + c * 2)); }
+            rest = rest / (2 * (channels - 2));
+            left = left + rest;
+            right = right + rest;
+        }
+        store16(out + f * 4, msh_clamp_s16(left));
+        store16(out + f * 4 + 2, msh_clamp_s16(right));
+    }
+    return 0;
 }
 
 # Open an output sink for rate/channels. Prefer the mishran mixer; fall back to a
 # direct vani device if no server is listening. Returns a *jlw_sink, or 0 when
 # neither is available.
+#must_use
 fn jlw_sink_open(rate, channels) {
-    var c = msh_client_connect(rate, channels);
+    var width = channels;
+    if (channels > 2) { width = 2; }
+    var c = msh_client_connect(rate, width);
     if (c != 0) {
-        var mm = "jalwa: audio routed through the mishran mixer\n";
-        syscall(1, 1, mm, strlen(mm));
-        var s = alloc(16);
-        store64(s + 0, JLW_SINK_MISHRAN);
-        store64(s + 8, c);
-        return s;
+        jlw_audio_log("jalwa: audio routed through the mishran mixer\n");
+        return jlw_sink_new(JLW_SINK_MISHRAN, c, 0, channels > 2);
     }
     var dev = audio_open_playback(0, 0);
     if (dev == 0) { return 0; }
-    var vm = "jalwa: audio via direct vani (no mixer)\n";
-    syscall(1, 1, vm, strlen(vm));
-    audio_set_params(dev, rate, channels, 16);
+    if (audio_set_params(dev, rate, channels, 16) < 0) {
+        audio_close(dev);
+        return jlw_sink_open_converted(rate, channels);
+    }
     audio_prepare(dev);
-    var s2 = alloc(16);
-    store64(s2 + 0, JLW_SINK_VANI);
-    store64(s2 + 8, dev);
-    return s2;
+    jlw_audio_log("jalwa: audio via direct vani (no mixer)\n");
+    return jlw_sink_new(JLW_SINK_VANI, dev, 0, 0);
 }
 
-# Write `frames` interleaved S16 frames from `buf`; returns 0 on success, -1 on a
-# write error. mishran takes the whole chunk in one msh_client_write (paced by the
-# server's TCP backpressure); vani loops over partial writes.
+# the device at 48 kHz stereo, behind a mixer of our own. 0 when it does not take that either.
+#must_use
+fn jlw_sink_open_converted(rate, channels) {
+    if (rate < 1 || channels < 1) { return 0; }
+    var router = msh_router_new();
+    if (router == 0) { return 0; }
+    if (msh_router_open(router, 0, 0) != MISHRAN_OK) { return 0; }
+    var width = channels;
+    if (channels > 2) { width = 2; }
+    var stream = msh_stream_new(rate, width);
+    if (stream == 0) { msh_router_close(router); return 0; }
+    msh_router_add(router, stream);
+    jlw_audio_log("jalwa: audio via direct vani, converted to 48 kHz stereo (no mixer)\n");
+    return jlw_sink_new(JLW_SINK_CONVERTED, router, stream, channels > 2);
+}
+
+# The card did not take a block: start it again. Returns 0, or -1 when that has been tried
+# JLW_SINK_RESTARTS times in a row, and the card took nothing in between.
+const JLW_SINK_RESTARTS = 16;
+fn jlw_sink_restart(s, dev) {
+    if (load64(s + 32) == JLW_SINK_RESTARTS) { return 0 - 1; }
+    store64(s + 32, load64(s + 32) + 1);
+    audio_prepare(dev);
+    return 0;
+}
+
+# Hand `frames` frames to the converted sink. A pump takes a block of 1,024 frames at the
+# device's rate, waits for the device, and is due as soon as the stream holds enough for one,
+# so the stream never holds much more.
+#
+# To the mixer a pump that takes nothing from the stream is no error. At 1 Hz one frame lasts 47
+# pumps; when more than that go by in a row, the stream is not being played, and waiting for
+# it would never end.
+#
+# A pump starts a card that ran dry again by itself, but fails on one that slept (-ESTRPIPE), as
+# on any other trouble, and does not say which. So the card is prepared in each case, and the
+# block of the failed pump, 21 ms, is lost.
+fn jlw_sink_write_converted(s, buf, frames, channels) {
+    var router = load64(s + 8);
+    var stream = load64(s + 16);
+    var block = MSH_PUMP_FRAMES * msh_stream_rate(stream) / msh_router_rate(router) + 2;
+    if (block > 8192) { block = 8192; }                  # the stream has room for 16,383
+    var patience = msh_router_rate(router) / MSH_PUMP_FRAMES + 1;
+    var idle = 0;
+    var done = 0;
+    while (done < frames) {
+        done = done + msh_stream_write(stream, buf + done * channels * 2, frames - done);
+        while (msh_stream_avail(stream) / channels >= block) {
+            var before = msh_stream_avail(stream);
+            if (msh_router_pump(router) == MISHRAN_OK) { store64(s + 32, 0); }
+            elif (jlw_sink_restart(s, msh_router_sink(router)) < 0) { return 0 - 1; }
+            idle = idle + 1;
+            if (msh_stream_avail(stream) < before) { idle = 0; }
+            if (idle > patience) { return 0 - 1; }
+        }
+    }
+    return 0;
+}
+
+# Write `frames` interleaved S16 frames of the file from `buf`, mixed down first when the sink
+# has fewer channels; returns 0 on success, -1 on a write error.
 fn jlw_sink_write(s, buf, frames, channels) {
+    var stereo = load64(s + 24);
+    if (stereo == 0) { return jlw_sink_put(s, buf, frames, channels); }
+    var done = 0;
+    while (done < frames) {
+        var n = frames - done;
+        if (n > JLW_MIX_FRAMES) { n = JLW_MIX_FRAMES; }
+        jlw_audio_mix_down(buf + done * channels * 2, n, channels, stereo);
+        if (jlw_sink_put(s, stereo, n, 2) < 0) { return 0 - 1; }
+        done = done + n;
+    }
+    return 0;
+}
+
+# The same with the sink's own channel count. mishran takes the whole chunk in one
+# msh_client_write (which waits until the server has taken the block before it); vani loops
+# over partial writes.
+#
+# ALSA answers -EPIPE (32) when the card ran dry, and -ESTRPIPE (86) after the machine has slept.
+# The card has stopped then and takes sound again once it is prepared.
+fn jlw_sink_put(s, buf, frames, channels) {
     if (load64(s + 0) == JLW_SINK_MISHRAN) {
         if (msh_client_write(load64(s + 8), buf, frames) < 0) { return 0 - 1; }
         return 0;
     }
+    if (load64(s + 0) == JLW_SINK_CONVERTED) { return jlw_sink_write_converted(s, buf, frames, channels); }
     var dev = load64(s + 8);
     var written = 0;
     while (written < frames) {
         var w = audio_write(dev, buf + written * channels * 2, frames - written);
-        if (w <= 0) { return 0 - 1; }
-        written = written + w;
+        if (w == 0 - 32 || w == 0 - 86) {
+            if (jlw_sink_restart(s, dev) < 0) { return 0 - 1; }
+        } elif (w <= 0) {
+            return 0 - 1;
+        } else {
+            store64(s + 32, 0);
+            written = written + w;
+        }
     }
     return 0;
 }
 
-# Flush queued audio on a seek. vani drops + re-arms the device buffer; mishran has
-# no client-side flush yet (the mixer ring drains naturally — brief extra latency).
-fn jlw_sink_drop(s) {
-    if (load64(s + 0) == JLW_SINK_VANI) { audio_drop(load64(s + 8)); }
-    return 0;
-}
-fn jlw_sink_prepare(s) {
-    if (load64(s + 0) == JLW_SINK_VANI) { audio_prepare(load64(s + 8)); }
+# the sink's own vani device, or 0 when the mixer has it.
+#must_use
+fn jlw_sink_device(s) {
+    if (load64(s + 0) == JLW_SINK_VANI) { return load64(s + 8); }
+    if (load64(s + 0) == JLW_SINK_CONVERTED) { return msh_router_sink(load64(s + 8)); }
     return 0;
 }
 
-# Drain + close the sink (BYE + close for mishran; drain + close for vani).
-fn jlw_sink_close(s) {
-    if (load64(s + 0) == JLW_SINK_MISHRAN) { return msh_client_close(load64(s + 8)); }
+# Flush queued audio on a seek. Our own device drops + re-arms its buffer; mishran has
+# no client-side flush yet (the mixer ring drains naturally — brief extra latency).
+fn jlw_sink_drop(s) {
+    var dev = jlw_sink_device(s);
+    if (dev != 0) { audio_drop(dev); }
+    return 0;
+}
+fn jlw_sink_prepare(s) {
+    var dev = jlw_sink_device(s);
+    if (dev != 0) { audio_prepare(dev); }
+    return 0;
+}
+
+# Close the sink. play_out == 1 waits for the queued sound first: a mishran close alone is
+# a stop, and drops up to 16,383 frames the server still holds. A cancelled track passes 0,
+# and what is queued is not heard: a card may hold seconds of it.
+fn jlw_sink_close(s, play_out) {
+    if (play_out == 0) { jlw_sink_drop(s); }
+    if (load64(s + 0) == JLW_SINK_MISHRAN) {
+        if (play_out == 1) { msh_client_drain(load64(s + 8)); }   # fails when the server is gone
+        return msh_client_close(load64(s + 8));
+    }
+    if (load64(s + 0) == JLW_SINK_CONVERTED) {
+        var router = load64(s + 8);
+        var stream = load64(s + 16);
+        # less than two blocks are left (jlw_sink_write_converted); the mixer fills up the last
+        # one with silence, and keeps a stream's very last frame
+        if (play_out == 1) {
+            for (var i = 0; i < 8 && msh_stream_avail(stream) > msh_stream_channels(stream); i = i + 1) {
+                msh_router_pump(router);
+            }
+        }
+        msh_router_remove(router, msh_stream_id(stream));
+        msh_stream_release(stream);
+        msh_router_close(router);
+        return 0;
+    }
     var dev = load64(s + 8);
-    audio_drain(dev);
+    if (play_out == 1) { audio_drain(dev); }
     audio_close(dev);
     return 0;
 }
@@ -179,14 +364,17 @@ fn jlw_audio_play_file_h(path, volume, h) {
     var sink = jlw_sink_open(rate, channels);
     if (sink == 0) { return JLW_ERR_PLAYBACK; }   # no mixer and no device
 
-    var chunk_frames = 1024;                      # <= mishran ring (backpressure); fine for vani too
+    # <= mishran ring (backpressure); fine for vani too. At a low rate no more than a tenth of a
+    # second, because a stop, a pause or a seek is seen between two chunks.
+    var chunk_frames = 1024;
+    if (chunk_frames > rate / 10 + 1) { chunk_frames = rate / 10 + 1; }
     var chunk_samples = chunk_frames * channels;
     var outbuf = alloc(chunk_samples * 2);       # reused per chunk (no per-frame alloc)
     var silbuf = alloc(chunk_samples * 2);       # zero-filled: fed to the device while paused
     for (var z = 0; z < chunk_samples; z = z + 1) { store16(silbuf + z * 2, 0); }
     var i = 0;
+    var cancelled = 0;
     while (i < count) {
-        var cancelled = 0;
         var paused = 0;
         if (h != 0) {
             if (JlwPlayHandle_stop(h) == 1) { cancelled = 1; }
@@ -211,7 +399,7 @@ fn jlw_audio_play_file_h(path, volume, h) {
             }
             if (paused == 1) {
                 # keep the device fed with silence (no ALSA underrun); hold position
-                jlw_sink_write(sink, silbuf, chunk_frames, channels);
+                if (jlw_sink_write(sink, silbuf, chunk_frames, channels) < 0) { i = count; }
             } else {
                 var vol = volume;
                 if (h != 0) { vol = JlwPlayHandle_volume(h); }   # live volume
@@ -225,7 +413,7 @@ fn jlw_audio_play_file_h(path, volume, h) {
             }
         }
     }
-    jlw_sink_close(sink);
+    jlw_sink_close(sink, 1 - cancelled);
     return JLW_ERR_NONE;
 }
 
@@ -319,7 +507,7 @@ fn jlw_audio_apply_eq(samples, channels, rate, eqset) {
     if (eqset == 0) { return samples; }
     if (dhvani_geq_settings_enabled(eqset) == 0) { return samples; }
     if (dhvani_geq_settings_is_flat(eqset) == 1) { return samples; }
-    var eq = jlw_dsp_eq_new(rate);
+    var eq = jlw_dsp_eq_new_for(rate, channels);
     JlwEqualizer_set_settings(eq, eqset);
     jlw_dsp_eq_update_coefficients(eq);
     var eqbuf = jlw_dsp_eq_process(eq, jlw_audio_buffer_new(samples, channels, rate));

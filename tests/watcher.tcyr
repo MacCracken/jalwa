@@ -94,4 +94,4 @@ assert_streq(JlwWatchEvent_path(vec_get(res4, 0)), "/dir1/song1.mp3", "path 0");
 assert_streq(JlwWatchEvent_path(vec_get(res4, 1)), "/dir2/song2.flac", "path 1");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

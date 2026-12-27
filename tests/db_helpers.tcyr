@@ -78,4 +78,4 @@ assert_streq(jlw_tags_to_json(vec_new()), "[]", "empty -> []");
 assert_eq(vec_len(jlw_tags_from_json("[]")), 0, "[] -> empty");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

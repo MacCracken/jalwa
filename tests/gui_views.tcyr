@@ -14,7 +14,7 @@ include "src/gui/theme.cyr"
 include "src/gui/app.cyr"
 include "src/gui/views.cyr"
 
-fn rm(path) { syscall(87, path); return 0; }
+fn rm(path) { xunlink(path); return 0; }
 fn fresh_plib() { rm("/tmp/jalwa_gui_views_test.db"); return jlw_plib_open("/tmp/jalwa_gui_views_test.db"); }
 fn eng() { return jlw_engine_new(jlw_engine_config_default()); }
 
@@ -182,4 +182,4 @@ assert_eq(JlwGuiApp_selected_index(app), 0, "selection reset to 0");
 
 rm("/tmp/jalwa_gui_views_test.db");
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

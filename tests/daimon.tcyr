@@ -133,4 +133,4 @@ assert_streq(JlwTranscriptionSegment_text(seg1), "How are you?", "seg1 text");
 assert_streq(JlwTranscriptionResult_language(tr), "en", "language en");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

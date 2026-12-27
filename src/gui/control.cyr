@@ -6,7 +6,7 @@
 # per-view egui input handlers (library Enter/a/arrows, queue d/arrows) and the TUI's
 # proven keyboard semantics (ui/tui.cyr) for the bindings the mouse-driven egui GUI
 # lacked (view-cycle, volume, next/prev, EQ nudge). PURE of Wayland — the present
-# shell (present.cyr, smoke-only) just feeds actions in and repaints. Returns a
+# shell (present.cyr) just feeds actions in and repaints. Returns a
 # run-status so the loop knows when to quit.
 
 var JLW_GUI_RUN_CONTINUE = 0;

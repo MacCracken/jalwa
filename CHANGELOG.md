@@ -1,5 +1,158 @@
 # Changelog
 
+## [1.6.0] - 2026-12-26 - AGNOS repairs, AAC, ALAC and Opus, cyrius 6.7.24
+
+jalwa works on AGNOS: its library, its terminal UI, its window and its sound were each broken there by a
+system call made under the wrong number, or by a card that takes one format only. It plays three more
+formats, and the terminal UI gives the terminal back when a signal ends it. "Before" is 1.5.2, built with
+its own cyrius 6.7.18.
+
+### License
+
+- **jalwa is AGPL-3.0-only**, version 3 of the License only, like the other desktop applications of AGNOS. Through 1.5.2
+  the manifest, the README and `CLAUDE.md` said GPL-3.0-only and `CONTRIBUTING.md` GPL-3.0, while `LICENSE` named the
+  AGPL and linked to it. They say the same now, and `LICENSE` holds the whole text.
+- **The CMU Pronouncing Dictionary's copyright notice** (`LICENSE-CMUDICT`, named in the README). The program holds,
+  through dhvani, shabdakosh's word list, which comes from that dictionary. Its licence asks a program's
+  documentation to carry the notice. No release so far did; from this one on it is published beside the
+  program.
+
+### Fixed - AGNOS
+
+- **Four places made a system call by its Linux number**, which is another call on AGNOS (the issue is
+  `docs/development/issues/archived/2026-08-03-agnos-raw-syscall-wrong-numbers.md`):
+  - making the library's directory was a GPU call. No library was made, and every command that needs one failed;
+  - the MCP server's read was `exit`;
+  - the wait for a key in the terminal UI, and for the desktop in the window, was `open`. The terminal UI took no key
+    and repainted as fast as it could: 17,674 times in eight seconds under mirshi, now about 20 times a second.
+- **Sound had the wrong pitch and length.** AGNOS plays 48 kHz stereo and nothing else, and jalwa handed it whatever the
+  file held. A mono FLAC file of one second at 44.1 kHz and 440 Hz was heard as 0.92 s of 502 Hz. It is converted now,
+  by mishran's mixer inside jalwa: 1.00 s, 439 Hz. The same goes for a card on Linux that refuses a file's rate or
+  channel count; jalwa did not look at the refusal. A file with more than two channels is mixed down to stereo on the
+  way, as the Rust version did: 5.1 by ITU-R BS.775, the centre and the surround channels at -3 dB.
+- **The window took 21 keys.** `/`, `t`, `z`, `g`, `e`, `m`, `-`, `=` and most letters did nothing, so there was no
+  search, no theme and no volume. It takes the letters, digits and signs of a US keyboard now, with Shift.
+- **The window's close button** left jalwa running without a window. It ends jalwa.
+
+Seen on agnos 1.58.2 in QEMU, an ordinary kernel with the emulated sound card: `jalwa scan`, `stats` and `play` from the
+shell, with 5.1 and four-channel files among those played; the terminal UI from the keyboard; and the window on
+aethersafha 0.18.3. The same scan with 1.5.2 added nothing, and its window never appeared. jalwa has not run on real
+AGNOS hardware.
+
+### Fixed
+
+- **A signal left the terminal raw.** SIGTERM, SIGHUP or a SIGINT from outside ended `jalwa tui` before it had put the
+  terminal back: raw mode on, the alternate screen up, no cursor, and the shell needed a `reset`. They end the loop as
+  `q` does now.
+- **The terminal UI's memory grew while it idled**, by 14 MB in 100 seconds with twelve tracks. It stays at 5.6 MB.
+- **The window did not notice the end of a track** until the next key, so the queue stood still. It goes on by itself
+  now, and its clock moves on every second. It moved with a key only.
+- **The end of a track was cut off when the mishran mixer played it.** Closing the connection drops what the mixer still
+  holds, up to 16,383 frames, a third of a second at 48 kHz. jalwa waits for it now.
+- **5.1 did not play while the mishran mixer ran.** The mixer takes two channels at most and refused the file, so jalwa
+  turned to the card, which the mixer holds, and said that there is no audio device. It is mixed down to stereo now.
+- **The equalizer reached the first two channels only.** In a 5.1 file the centre and the surround channels went past it
+  unchanged. It filters all of them.
+- **One damaged sample could silence a track.** A WAV file of 64-bit floats can hold a sample that is no number, or
+  infinite. With the loudness normalization on, one that is no number silenced the whole track; with the equalizer on,
+  either silenced all that came after it. Such a sample is read as 0 now, and so is one of 2^32 or more: after one of
+  1e300 the equalizer's 31 Hz band gave full scale to the end of the test file, half a second later
+  (`docs/adr/005-damaged-samples-and-refused-buffers.md`).
+- **A stereo WAV that broke off after the left sample of a frame played nothing** with the equalizer on, and neither did
+  any file of more than 768 kHz. The first loses its unfinished frame. The second plays without the equalizer and the
+  normalization, and so does a track for whose copy there is no memory. That ended the program.
+- **A stopped track played on** when jalwa had the card itself: until all that the card had queued was heard. A stop
+  drops it. (Found in the code, and tested on a stand-in card.)
+- **A track ended where the card ran dry**, which happens on a busy machine, and where the machine went to sleep, when
+  jalwa had the card itself. The card is started again and the track goes on. (Tested on a stand-in card, like the
+  next one.)
+- **A paused track kept a processor busy** once its card had been pulled out. It ends.
+- **A stop, a pause or a seek could wait long at a very low sample rate**, for up to 1,024 frames: ten seconds at 100 Hz.
+  It waits a tenth of a second or so.
+- **`jalwa mcp` wrote a line that is no JSON to its output** when a track started ("audio routed through ..."). Those
+  notes go to stderr.
+- **`jalwa mcp` lived on when its input had closed**, until the track was over: 6.2 s for the rest of a track of
+  eight. It stops the track and ends.
+- **A library that cannot be opened** ends the command with a message and exit code 1. It was a crash (139).
+- **A scan could all but never end.** Links are followed, and one that leads back up was followed again at each level: a
+  directory with two of them had not been scanned after 20 seconds. A link to a directory above it is left out now, and
+  a scan goes 20 levels deep at most, both as in the Rust version.
+- `jalwa info` and the library call an Opus file Opus. It said Vorbis.
+
+### Added
+
+- **Opus** (in Ogg), **AAC** (ADTS) and **M4A / MP4** with AAC-LC or ALAC play. shravan's decoders for them were not
+  usable when jalwa was ported. Vorbis and HE-AAC still do not play: shravan has no decoder for either.
+- **M4A / MP4 files show their duration and codec** when the index is at the front of the file (the first megabyte is
+  read).
+- **CMYK covers** are shown, with the colours the Rust version gave them. Progressive JPEG covers have been since 1.5.1;
+  there is a test now.
+- `scripts/check-raw-syscalls.sh` fails on a system call made by number, outside the file that only Linux uses. CI runs
+  it, and builds jalwa for AGNOS too.
+
+### Changed
+
+- **`jalwa tui` does nothing when its output is no terminal.** It wrote escapes into the file or the pipe.
+- **A new library file can be read by its owner only** (patra 1.17). One that exists keeps its mode.
+- **Toolchain: cyrius 6.7.18 -> 6.7.24.**
+- **Dependencies**, each at the newest release a 6.7.24 program can use:
+
+  | dep | was | now | | dep | was | now |
+  |---|---|---|---|---|---|---|
+  | abaco | 2.8.0 | 2.11.0 | | rupa | 0.2.1 | 0.2.2 |
+  | chitra | 1.4.1 | 1.4.2 | | sankoch | 2.8.9 | 2.10.2 |
+  | darshana | 1.7.0 | 1.8.1 | | setu | 0.9.1 | 0.9.2 |
+  | dhvani | 2.7.2 | 2.11.6 | | shravan | 2.12.6 | 2.12.7 |
+  | kashi | 1.3.0 | 1.5.0 | | vani | 1.2.10 | 1.3.2 |
+  | mishran | 0.5.8 | 0.6.0 | | | | |
+
+  dhvani was held at 2.7.2 by cyrius's limit of 512 `#derive` registrations in one program, which went in 6.7.19.
+- **Faster**, by the toolchain and the libraries. Twenty seconds of 44.1 kHz stereo noise, with three bands of the
+  equalizer in use, and 50 frames of the window at 900x600; the best of seven alternating runs or more, on a busy
+  machine:
+
+  | | 1.5.2 | 1.6.0 | |
+  |---|---:|---:|---:|
+  | decode FLAC | 391 ms | 282 ms | -28 % |
+  | decode MP3 (192 kbit/s) | 3,336 ms | 2,069 ms | -38 % |
+  | decode WAV | 35.1 ms | 34.0 ms | -3 % |
+  | equalizer | 176 ms | 137 ms | -22 % |
+  | loudness normalization | 177 ms | 102 ms | -42 % |
+  | 50 frames | 295 ms | 203 ms | -31 % |
+  | 20 searches of 5,000 tracks | 46.0 ms | 17.8 ms | -61 % |
+
+  The check for damaged samples takes most of what decoding a WAV file had gained. The samples of the first five rows are
+  those of 1.5.2, bit for bit.
+
+- **The program is smaller**: 11,197,280 -> 9,320,472 B on Linux, 11,128,640 -> 9,330,376 B for AGNOS.
+- CI and the release workflow download the toolchain's installer and then run it. Piped into `sh`, a failed download is
+  an empty script that succeeds.
+- **`sha256sum -c SHA256SUMS` works beside the files of a release.** The list named the program `build/jalwa`, and it is
+  downloaded as `jalwa`, so the check failed although the checksum was right.
+- `SECURITY.md` and `CONTRIBUTING.md` describe the Cyrius program. They still described the Rust one.
+
+### Tests
+
+- **40 suites, 1,762 assertions** (35 and 1,331 before). New: `main` starts the program itself, command by command, and
+  reads what it prints and its exit code; `tui_pty` runs the terminal UI on a pseudo-terminal and asks the kernel for the
+  terminal's mode afterwards; `gui_present` runs the window's loop over a stand-in window; `gui_setu` sends the AGNOS
+  window real setu messages; `audio_sink` plays into a stand-in sound card, alone and through mishran's own server.
+- About 140 changes to the new code, each made alone, fail a suite. What only AGNOS runs has no test on Linux, but was
+  run in QEMU: reading the console's scancodes, and telling a directory by its inode.
+- The suites leave nothing behind in `/tmp`; three of them did. They end in `SYS_EXIT` or `sys_exit_group`: all of them
+  ended in call 60, which is `exit` on Linux only.
+
+### Still open
+
+- **`jalwa import` and `jalwa devices` do not do their work**, and have not since 1.0.0, whose entry below lists them among
+  the ported commands. `import` counts the tracks of the playlist file, prints "Imported 2 tracks" and stores nothing.
+  `devices` always answers that there are none, and so does the window's Devices view. The README and the roadmap said
+  that both work; they say now that they do not, and the roadmap says what each needs.
+- **A played track stays in memory**: 960 KB for each second of 48 kHz stereo, so 230 MB for four minutes. It was so
+  before. The roadmap says what it takes.
+- **On AGNOS a track that is started from the terminal UI or the window holds the screen until it is over.** Threads run
+  one after another there until cyrius 6.8.1.
+
 ## [1.5.2] - 2026-12-10 - mishran 0.5.8
 
 **mishran 0.5.7 → 0.5.8**, its toolchain-pin release onto cyrius 6.7.18, so every dependency now pins

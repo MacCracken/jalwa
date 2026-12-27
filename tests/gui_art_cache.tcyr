@@ -100,5 +100,41 @@ assert_eq(jlw_gui_art_get(cg, nid, "tests/fixtures/probe.flac", &out), 0, "no-co
 assert_eq(jlw_gui_art_no_art_contains(cg, nid), 1, "recorded as no_art");
 assert_eq(jlw_gui_art_texture_count(cg), 1, "no-art did not add a texture");
 
+# ---- JPEG covers: 32x16, the left half one colour and the right half another. The expected
+# values are the pixels libjpeg's djpeg gives for the same files; two steps either way are
+# allowed, because decoders round differently. ----
+fn near(a, b) { if (a - b <= 2 && b - a <= 2) { return 1; } return 0; }
+fn pixel_is(px, x, y, r, g, b, name) {
+    var p = px + (y * 32 + x) * 4;
+    assert_eq(near(load8(p), r), 1, name);
+    assert_eq(near(load8(p + 1), g), 1, name);
+    assert_eq(near(load8(p + 2), b), 1, name);
+    assert_eq(load8(p + 3), 255, name);
+    return 0;
+}
+test_group("progressive JPEG cover");
+var pid = jlw_uuid_v4();
+var jout[24];
+assert_eq(jlw_gui_art_get(cg, pid, "tests/fixtures/probe_art_prog.mp3", &jout), 1, "found + decoded");
+assert_eq(load64(&jout + 8), 32, "width 32");
+assert_eq(load64(&jout + 16), 16, "height 16");
+pixel_is(load64(&jout), 0, 0, 201, 40, 90, "left half, first pixel");
+pixel_is(load64(&jout), 31, 15, 30, 160, 220, "right half, last pixel");
+
+test_group("CMYK JPEG cover");
+var kid = jlw_uuid_v4();
+assert_eq(jlw_gui_art_get(cg, kid, "tests/fixtures/probe_art_cmyk.mp3", &jout), 1, "found + decoded");
+assert_eq(load64(&jout + 8), 32, "width 32");
+pixel_is(load64(&jout), 0, 0, 200, 39, 90, "left half, first pixel");
+pixel_is(load64(&jout), 15, 15, 200, 39, 90, "left half, last pixel");
+pixel_is(load64(&jout), 31, 15, 29, 160, 219, "right half, last pixel");
+
+test_group("damaged cover");
+var bad[8];
+store64(&bad, 0xE0FFD8FF);                      # a JPEG's first bytes and nothing after them
+assert_eq(jlw_gui_art_decode(&bad, 8), 0, "a cut JPEG is no cover");
+store64(&bad, 0);
+assert_eq(jlw_gui_art_decode(&bad, 8), 0, "unknown bytes are no cover");
+
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

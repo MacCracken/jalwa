@@ -6,7 +6,7 @@
 # rust-old used the `bote` crate ONLY for the ToolDef/ToolSchema data types; the
 # JSON-RPC loop itself is hand-rolled with serde_json. This port stays faithful:
 # it hand-rolls the loop in pure Cyrius (str_builder + jalwa's targeted JSON scan
-# primitives + raw read/write syscalls) and emits serverInfo.name="jalwa",
+# primitives + the stdlib's sys_read / sys_write) and emits serverInfo.name="jalwa",
 # protocolVersion "2024-11-05" exactly like Rust -- no external dep, no divergence.
 #
 # TESTABILITY mirrors Rust's `run_on(reader, writer)`: the per-request core is
@@ -286,7 +286,7 @@ fn jlw_mcp_process_request(line, plib, engine) {
 fn jlw_mcp_read_line(buf, cap) {
     var i = 0;
     while (i < cap - 1) {
-        var r = syscall(0, 0, buf + i, 1);        # read(0, buf+i, 1)
+        var r = sys_read(0, buf + i, 1);
         if (r <= 0) { if (i == 0) { return (0 - 1); } break; }
         if (load8(buf + i) == 10) { break; }      # newline terminator (not stored)
         i = i + 1;
@@ -299,7 +299,7 @@ fn jlw_mcp_write_all(s) {
     var n = strlen(s);
     var off = 0;
     while (off < n) {
-        var w = syscall(1, 1, s + off, n - off);  # write(1, ...)
+        var w = sys_write(1, s + off, n - off);
         if (w <= 0) { return (0 - 1); }
         off = off + w;
     }
@@ -321,5 +321,6 @@ fn jlw_mcp_serve(plib, engine) {
             jlw_mcp_write_all("\n");
         }
     }
+    jlw_engine_shutdown(engine);
     return 0;
 }

@@ -30,4 +30,4 @@ test_group("find_similar max_results zero");
 assert_eq(vec_len(jlw_ai_find_similar_local(jlw_library_new(), "/some/seed.flac", 0, 0)), 0, "max 0 -> empty");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

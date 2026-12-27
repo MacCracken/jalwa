@@ -1,0 +1,88 @@
+# gui_setu.tcyr -- the input half of the setu window (src/gui/setu_present.cyr), which
+# src/main.cyr builds for agnos only. The file itself is portable, so this suite runs it on
+# Linux: the test holds the compositor's end of a socket pair and sends real setu messages.
+# Drawing needs a compositor and is not covered here.
+
+include "src/error.cyr"
+include "src/core/types.cyr"
+include "src/gui/input.cyr"
+include "src/gui/setu_present.cyr"
+
+var desktop = 0 - 1;                    # the compositor's end
+
+fn send_key(usage, down): i64 { return setu_send(desktop, setu_input_key(1, usage, down)); }
+# press and release a key; the jalwa key it becomes, or -1 when it is none
+fn typed(usage): i64 {
+    send_key(usage, 1);
+    send_key(usage, 0);
+    if (jlw_win_poll_events(1) != JLW_WIN_EV_KEY) { return 0 - 1; }
+    var rec[24];
+    if (jlw_win_next_key(1, &rec) != 1) { jlw_win_poll_events(1); return 0 - 1; }
+    if (jlw_win_poll_events(1) != JLW_WIN_EV_NONE) { return 0 - 2; }     # the release is no key
+    if (jlw_win_next_key(1, &rec) != 0) { return 0 - 3; }                # and leaves none behind
+    if (load64(&rec + 8) != 1) { return 0 - 4; }
+    return jlw_gui_evdev_to_key(load64(&rec), load64(&rec + 16) & 1);
+}
+
+fn main(): i64 {
+    alloc_init();
+    var p: i32[2];
+    if (sys_socketpair(1, 5, 0, &p) != 0) { assert_skip("no socket pair"); return assert_summary(); }
+    desktop = load32(&p + 4);
+    jlw_setu_client = alloc(SETU_C_SZ);
+    memset(jlw_setu_client, 0, SETU_C_SZ);
+    store64(jlw_setu_client + SETU_C_FD, load32(&p));
+    jlw_setu_msg = setu_msg_new();
+
+    test_group("keys");
+    assert_eq(jlw_win_poll_events(1), JLW_WIN_EV_NONE, "nothing sent, nothing there");
+    var wrong = 0;
+    for (var i = 0; i < 26; i = i + 1) { if (typed(4 + i) != 97 + i) { wrong = wrong + 1; } }
+    assert_eq(wrong, 0, "usages 4 to 29 are a to z");
+    for (var d = 0; d < 10; d = d + 1) { if (typed(0x1E + d) != 48 + (d + 1) % 10) { wrong = wrong + 1; } }
+    assert_eq(wrong, 0, "0x1E to 0x27 are 1 to 9 and 0");
+    assert_eq(typed(0x28), JLW_KEY_ENTER, "Enter");
+    assert_eq(typed(0x29), JLW_KEY_ESC, "Esc");
+    assert_eq(typed(0x2A), JLW_KEY_BACKSPACE, "Backspace");
+    assert_eq(typed(0x2B), JLW_KEY_TAB, "Tab");
+    assert_eq(typed(0x2C), 32, "space");
+    assert_eq(typed(0x2D), 45, "-");
+    assert_eq(typed(0x2E), 61, "=");
+    assert_eq(typed(0x33), 59, ";");
+    assert_eq(typed(0x38), 47, "/ opens the search");
+    assert_eq(typed(0x4F), JLW_KEY_RIGHT, "Right");
+    assert_eq(typed(0x50), JLW_KEY_LEFT, "Left");
+    assert_eq(typed(0x51), JLW_KEY_DOWN, "Down");
+    assert_eq(typed(0x52), JLW_KEY_UP, "Up");
+    assert_eq(typed(0x4A), JLW_KEY_UNKNOWN_CSI, "Home, known and without a binding");
+    assert_eq(typed(0x58), JLW_KEY_ENTER, "keypad Enter");
+    assert_eq(typed(0x3A), 0 - 1, "F1 is nothing here");
+    assert_eq(typed(0x53), 0 - 1, "nor is Num Lock");
+    assert_eq(typed(0x03), 0 - 1, "nor a usage below 'a'");
+
+    test_group("Shift");
+    send_key(0xE1, 1);
+    assert_eq(jlw_win_poll_events(1), JLW_WIN_EV_NONE, "Shift alone is no key");
+    assert_eq(typed(0x11), 78, "Shift + n is 'N'");
+    send_key(0xE5, 1); jlw_win_poll_events(1);
+    send_key(0xE1, 0); jlw_win_poll_events(1);
+    assert_eq(typed(0x2E), 43, "still down on the other side: Shift + = is '+'");
+    send_key(0xE5, 0); jlw_win_poll_events(1);
+    assert_eq(typed(0x11), 110, "both up: 'n'");
+    send_key(0xE1, 0); jlw_win_poll_events(1);
+    assert_eq(typed(0x11), 110, "a release that had no press changes nothing");
+    send_key(0xE0, 1);
+    assert_eq(jlw_win_poll_events(1), JLW_WIN_EV_KEY, "Ctrl is a key without a binding ..");
+    var none[24];
+    assert_eq(jlw_win_next_key(1, &none), 0, ".. so nothing comes of it");
+    send_key(0xE0, 0); jlw_win_poll_events(1);
+
+    test_group("the window closes");
+    setu_send(desktop, setu_close(1));
+    assert_eq(jlw_win_poll_events(1), JLW_WIN_EV_CLOSE, "the close button");
+    sys_close(desktop);
+    assert_eq(jlw_win_poll_events(1), JLW_WIN_EV_CLOSE, "the compositor is gone");
+    return assert_summary();
+}
+fn _entry(): i64 { var r = main(); sys_exit_group(r); return 0; }
+_entry();

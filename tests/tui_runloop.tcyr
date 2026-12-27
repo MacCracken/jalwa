@@ -1,7 +1,7 @@
 # tui_runloop.tcyr -- tests for the newly-ported TUI run-loop cores in tui.cyr.
-# The run loop itself (jlw_tui_run) needs a controlling terminal, so it can't run
-# under `cyrius test`; its logic lives in the tty-independent pieces tested here:
-# the CSI key decoder (jlw_tui_decode_key) + the watcher/engine event handlers.
+# The run loop itself (jlw_tui_run) runs on a pty in tui_pty.tcyr; its tty-independent
+# pieces are tested here: the CSI key decoder (jlw_tui_decode_key), reading a key from a
+# descriptor, the watcher/engine event handlers, and that an idle poll allocates nothing.
 # Oracle: rust-old/crates/jalwa-ui/src/tui.rs (KeyCode mapping + the poll match arms).
 
 include "src/error.cyr"
@@ -13,9 +13,28 @@ include "src/playback/decode_thread.cyr"
 include "src/playback/engine.cyr"
 include "src/playback/mpris.cyr"
 include "src/ui/app.cyr"
+include "src/ui/widgets.cyr"
 include "src/ui/tui.cyr"
 
-fn rm(path) { syscall(87, path); return 0; }
+# the stdlib's fd_wait_ready, but the next `interrupted` calls say that a signal came first.
+# (The build warns that it is defined twice; the last one counts.)
+var interrupted = 0;
+fn fd_wait_ready(fd, want_write, timeout_ms): i64 {
+    if (interrupted > 0) { interrupted = interrupted - 1; return 0 - 4; }
+    if (fd < 0) { return 0 - 9; }
+    var pfd[8];
+    store32(&pfd, fd);
+    store32(&pfd + 4, 1);                       # events = POLLIN, revents = 0
+    var ts[16];
+    store64(&ts, timeout_ms / 1000);
+    store64(&ts + 8, (timeout_ms % 1000) * 1000000);
+    var r = sys_ppoll(&pfd, 1, &ts, 0, 8);
+    if (r <= 0) { return r; }
+    if ((load16(&pfd + 6) & 0x20) != 0) { return 0 - 9; }   # POLLNVAL
+    return 1;
+}
+
+fn rm(path) { xunlink(path); return 0; }
 fn fresh_plib() { rm("/tmp/jalwa_tui_runloop.db"); return jlw_plib_open("/tmp/jalwa_tui_runloop.db"); }
 fn eng() { return jlw_engine_new(jlw_engine_config_default()); }
 fn mkitem(path, title) {
@@ -105,7 +124,7 @@ jlw_tui_handle_watch_event(app1, jlw_watch_event_new(JLW_WATCH_MODIFIED, "/music
 assert_eq(vec_len(JlwLibrary_items(jlw_app_lib(app1))), 1, "FileModified -> no-op");
 
 # ============================================================================
-# jlw_tui_handle_engine_event -- forward-ready EngineEvent match
+# jlw_tui_handle_engine_event -- the EngineEvent match
 # ============================================================================
 test_group("engine event Error");
 var app2 = jlw_app_new(fresh_plib(), eng());
@@ -135,6 +154,49 @@ store64(cid4, 0);
 jlw_tui_handle_engine_event(app4, jlw_engine_event_new(JLW_EVT_TRACK_FINISHED, 0), cid4);
 assert_eq(load64(cid4), 0, "no current, empty queue -> stays None (no crash)");
 
+# ============================================================================
+# jlw_tui_next_key -- one key from a descriptor (a pipe stands in for the terminal)
+# ============================================================================
+test_group("next_key");
+var kp: i32[2];
+assert_eq(sys_pipe(&kp), 0, "pipe");
+var kr = load32(&kp);
+var kw = load32(&kp + 4);
+var kb = alloc(1);
+fn typed(s, n) { sys_write(kw, s, n); return jlw_tui_next_key(kr, kb, 1000); }
+assert_eq(jlw_tui_next_key(kr, kb, 0), JLW_KEY_NONE, "nothing typed -> NONE");
+assert_eq(typed("q", 1), 113, "'q'");
+sys_write(kw, "w", 1);
+interrupted = 1;
+assert_eq(jlw_tui_next_key(kr, kb, 1000), JLW_KEY_NONE, "a signal during the wait is no key, and no end");
+assert_eq(jlw_tui_next_key(kr, kb, 1000), 119, "the key is there the next time");
+fd_set_nonblocking(kr);
+assert_eq(jlw_tui_read_key(kr, kb), JLW_KEY_NONE, "nothing to read after all -> NONE, not Esc");
+assert_eq(typed("\x1b[A", 3), JLW_KEY_UP, "ESC [ A -> UP");
+assert_eq(typed("\x1b", 1), JLW_KEY_ESC, "a lone ESC");
+assert_eq(typed("\x1b[5~x", 5), JLW_KEY_UNKNOWN_CSI, "PgUp -> UNKNOWN_CSI");
+assert_eq(jlw_tui_next_key(kr, kb, 1000), 120, "and its '~' is gone: the next key is 'x'");
+assert_eq(typed("\x1b[", 2), JLW_KEY_ESC, "a cut sequence -> ESC");
+sys_close(kw);
+assert_eq(jlw_tui_next_key(kr, kb, 1000), JLW_KEY_EOF, "end of file -> EOF");
+sys_close(kr);
+assert_eq(jlw_tui_next_key(kr, kb, 1000), JLW_KEY_EOF, "a closed descriptor -> EOF, no wait");
+assert_eq(jlw_tui_read_key(kr, kb), JLW_KEY_EOF, "a read that fails -> EOF, not a key");
+
+# ============================================================================
+# the loop runs 20 times a second and the heap frees nothing: an idle turn must not allocate
+# ============================================================================
+test_group("an idle turn allocates nothing");
+var app5 = jlw_app_new(fresh_plib(), eng());
+var w5 = jlw_watcher_new(vec_new());
+assert_eq(JlwWatcher_fd(w5) >= 0, 1, "inotify is there");
+var used5 = alloc_used();
+for (var t5 = 0; t5 < 100; t5 = t5 + 1) {
+    if (vec_len(jlw_engine_poll_events(JlwApp_engine(app5))) != 0) { used5 = 0; }
+    if (vec_len(jlw_watcher_poll(w5)) != 0) { used5 = 0; }
+}
+assert_eq(alloc_used() - used5, 0, "100 turns of the engine and the watcher");
+
 rm("/tmp/jalwa_tui_runloop.db");
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

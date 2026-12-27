@@ -1,13 +1,10 @@
 # programs/jalwa_play_probe.cyr — the jalwa->mishran agnos audio proof (single-process).
 #
 # Proves jalwa's decoded audio flows THROUGH the mishran mixer to the sovereign
-# audio output on agnos: decode /tone.wav (shravan) -> feed the PCM over the mishran
-# WIRE (msh_send WRITE/loopback:7701) to an IN-PROCESS mishran server -> msh_router_pump
-# mixes it -> vani audio_* -> sys_snd_* #64-69 -> HDA DAC. Single-process (client +
-# server + sink in one binary, sh_exec'd) sidesteps the two-proc scheduling of a
-# separate mishrand daemon (a separate agnos-kernel concern); the full data path —
-# jalwa decode, the msh wire protocol + backpressure ring, the mixer, the vani sink —
-# is exercised end-to-end. Includes the SAME module assembly as src/main.cyr (minus
+# audio output on agnos: decode /tone.wav (shravan) -> write the PCM straight into a
+# mishran stream (msh_stream_write) -> msh_router_pump mixes it -> vani audio_* ->
+# sys_snd_* #64-69 -> HDA DAC. One process, without the socket between a player and the
+# mishrand daemon: that wire is mishran's own to prove (its serve_probe, mishduplex). Includes the SAME module assembly as src/main.cyr (minus
 # the CLI entry) so jlw_audio_decode + its deps resolve. Prints markers the smoke gates on.
 #
 # Build:  cyrius build --agnos programs/jalwa_play_probe.cyr build/jalwa-play-probe
@@ -50,7 +47,7 @@ include "src/gui/wayland.cyr"          # Linux: Wayland backend
 #endif
 include "src/gui/present.cyr"
 
-fn _pp_say(s): i64 { return syscall(1, 1, s, strlen(s)); }
+fn _pp_say(s): i64 { return sys_write(1, s, strlen(s)); }
 
 # print a signed integer to stdout (diagnostic).
 fn _pp_sayn(n): i64 {
@@ -63,7 +60,7 @@ fn _pp_sayn(n): i64 {
     var out = alloc(24);
     var j = 0;
     while (j < i) { store8(out + j, load8(tmp + (i - 1 - j))); j = j + 1; }
-    return syscall(1, 1, out, i);
+    return sys_write(1, out, i);
 }
 
 fn _pp_main(): i64 {

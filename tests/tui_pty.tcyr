@@ -1,0 +1,257 @@
+# tui_pty.tcyr -- jlw_tui_run on a pseudo-terminal: what it leaves behind.
+# Each case forks. The child makes the pty its terminal and runs the loop; the parent plays
+# the terminal emulator: it reads the screen, types or sends a signal, and then asks the
+# kernel for the terminal's mode. What the child alone can see, it tells by its exit code.
+# Every wait here has a limit, so nothing can hang the suite.
+# Linux only: agnos has no pty and no fork here.
+
+include "src/error.cyr"
+include "src/core/types.cyr"
+include "src/core/db.cyr"
+include "src/core/watcher.cyr"
+include "src/playback/dsp.cyr"
+include "src/playback/decode_thread.cyr"
+include "src/playback/engine.cyr"
+include "src/playback/mpris.cyr"
+include "src/ui/app.cyr"
+include "src/ui/widgets.cyr"
+include "src/ui/tui.cyr"
+
+var PT_TIOCGPTN   = 0x80045430;   # the slave's number
+var PT_TIOCSPTLCK = 0x40045431;   # unlock the slave
+var PT_TIOCSCTTY  = 0x540E;       # take as the controlling terminal
+var PT_TCGETS     = 0x5401;
+var PT_LFLAG      = 12;           # c_lflag in struct termios
+var PT_ICANON_ECHO = 0xA;         # ICANON 2 | ECHO 8
+var PT_WNOHANG    = 1;
+var PT_DONE       = 7;            # the child's exit code when jlw_tui_run came back
+var PT_GREW       = 8;            # .. and the heap grew by more than PT_HEAP_MAX meanwhile
+var PT_HEAP_MAX   = 131072;
+var PT_PLAYS      = 9;            # .. a track was still playing
+var PT_OPEN       = 10;           # .. a descriptor that the loop had opened was still open
+
+var DBPATH = "/tmp/jalwa_tui_pty.db";
+var OUTPATH = "/tmp/jalwa_tui_pty.out";
+
+var master = 0;
+var slave = 0;
+var screen = 0;          # everything the child wrote
+var screen_n = 0;
+var SCREEN_MAX = 1048576;
+
+fn open_pty(): i64 {
+    master = file_open("/dev/ptmx", 0x902, 0);            # O_RDWR | O_NOCTTY | O_NONBLOCK
+    if (master < 0) { return 0; }
+    var n[8];
+    store64(&n, 0);
+    if (sys_ioctl(master, PT_TIOCSPTLCK, &n) < 0) { return 0; }
+    if (sys_ioctl(master, PT_TIOCGPTN, &n) < 0) { return 0; }
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "/dev/pts/");
+    str_builder_add_int(sb, load32(&n));
+    slave = file_open(str_cstr(str_builder_build(sb)), 0x102, 0);   # O_RDWR | O_NOCTTY
+    if (slave < 0) { return 0; }
+    screen_n = 0;
+    return 1;
+}
+fn close_pty(): i64 {
+    if (master >= 0) { sys_close(master); }
+    sys_close(slave);
+    master = 0 - 1;
+    return 0;
+}
+
+# c_lflag's ICANON and ECHO, as the slave has them now
+fn cooked_bits(): i64 {
+    var tio[64];
+    if (sys_ioctl(slave, PT_TCGETS, &tio) < 0) { return 0 - 1; }
+    return load32(&tio + PT_LFLAG) & PT_ICANON_ECHO;
+}
+
+# A track that plays on by itself, over a stand-in for the sound: it is over only once it has
+# been told to stop, and then three questions later.
+var with_track = 0;
+var be_stopped = 0;
+var be_left = 3;
+fn be_play(path, vol, eq, norm): i64 { return 1; }
+fn be_done(h): i64 {
+    if (be_stopped == 0) { return 0; }
+    if (be_left == 0) { return 1; }
+    be_left = be_left - 1;
+    return 0;
+}
+fn be_stop(h): i64 { be_stopped = 1; return 0; }
+fn be_pos(h): i64 { return 0.0; }
+fn be_ctl(h, code, arg): i64 { return 0; }
+
+# how many of the first 64 descriptors are open
+fn open_fds(): i64 {
+    var n = 0;
+    for (var fd = 0; fd < 64; fd = fd + 1) {
+        var d = sys_dup(fd);
+        if (d >= 0) { n = n + 1; sys_close(d); }
+    }
+    return n;
+}
+
+fn child_run(ctty, stdin_fd, stdout_fd): i64 {
+    sys_setsid();
+    if (ctty == 1) { sys_ioctl(slave, PT_TIOCSCTTY, 0); }
+    if (master >= 0) { sys_close(master); }
+    sys_dup2(stdin_fd, 0);
+    sys_dup2(stdout_fd, 1);
+    if (slave > 1) { sys_close(slave); }
+    xunlink(DBPATH);
+    var app = jlw_app_new(jlw_plib_open(DBPATH), jlw_engine_new(jlw_engine_config_default()));
+    # 60 tracks make a screen of about 2 KB, so that keeping each one would show in the heap
+    for (var i = 0; i < 60; i = i + 1) {
+        jlw_library_add_item(jlw_app_lib(app), jlw_media_item_new("/m/t.flac", "A track with a name", JLW_MEDIA_AUDIO, JLW_FMT_FLAC));
+    }
+    if (with_track == 1) {
+        jlw_engine_set_audio_backend(&be_play, &be_done, &be_stop, &be_pos, &be_ctl);
+        jlw_engine_open(JlwApp_engine(app), "tests/fixtures/probe.wav");
+        jlw_engine_play(JlwApp_engine(app));
+    }
+    var fds = open_fds();
+    var used = alloc_used();
+    jlw_tui_run(app);
+    if (alloc_used() - used > PT_HEAP_MAX) { sys_exit_group(PT_GREW); }
+    if (with_track == 1 && be_left > 0) { sys_exit_group(PT_PLAYS); }
+    if (open_fds() != fds) { sys_exit_group(PT_OPEN); }
+    sys_exit_group(PT_DONE);
+    return 0;
+}
+fn start(ctty, stdin_fd, stdout_fd): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { child_run(ctty, stdin_fd, stdout_fd); }
+    return pid;
+}
+
+# take what the child wrote so far
+fn take_screen(): i64 {
+    while (screen_n < SCREEN_MAX) {
+        var r = sys_read(master, screen + screen_n, SCREEN_MAX - screen_n);
+        if (r <= 0) { return 0; }
+        screen_n = screen_n + r;
+    }
+    return 0;
+}
+fn shown(what): i64 {
+    var n = strlen(what);
+    var c = 0;
+    for (var i = 0; i + n <= screen_n; i = i + 1) { if (memeq(screen + i, what, n) == 1) { c = c + 1; } }
+    return c;
+}
+# 1 once `what` is on the screen, 0 after about 10 s
+fn wait_shown(what): i64 {
+    for (var i = 0; i < 1000; i = i + 1) {
+        take_screen();
+        if (shown(what) > 0) { return 1; }
+        sleep_ms(10);
+    }
+    return 0;
+}
+# how the child ended: its exit code, 1000 + the signal that killed it, or -1 when it had to be
+# stopped after about 10 s
+fn ended(pid): i64 {
+    var st[8];
+    store64(&st, 0);
+    for (var i = 0; i < 1000; i = i + 1) {
+        if (master >= 0) { take_screen(); }
+        if (sys_waitpid(pid, &st, PT_WNOHANG) == pid) {
+            var s = load32(&st);
+            if ((s & 0x7F) != 0) { return 1000 + (s & 0x7F); }
+            return (s >> 8) & 0xFF;
+        }
+        sleep_ms(10);
+    }
+    sys_kill(pid, 9);
+    sys_waitpid(pid, &st, 0);
+    return 0 - 1;
+}
+
+fn check_restored(): i64 {
+    take_screen();
+    assert_eq(cooked_bits(), PT_ICANON_ECHO, "line mode and echo are back");
+    assert_eq(shown("\x1b[?1049l"), 1, "the alternate screen is left");
+    assert_eq(shown("\x1b[?25h"), 1, "the cursor is shown");
+    return 0;
+}
+fn signal_case(sig, name): i64 {
+    test_group(name);
+    if (open_pty() == 0) { assert_skip("no pty here"); return 0; }
+    assert_eq(cooked_bits(), PT_ICANON_ECHO, "the terminal starts in line mode");
+    var pid = start(1, slave, slave);
+    assert_eq(wait_shown("q:quit"), 1, "the screen is drawn");
+    assert_eq(cooked_bits(), 0, "raw while it runs");
+    sys_kill(pid, sig);
+    assert_eq(ended(pid), PT_DONE, "the loop came to its end by itself, stopped the track and closed what it had opened");
+    check_restored();
+    close_pty();
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    screen = alloc(SCREEN_MAX);
+
+    # with a track playing: the end stops it, and waits until it has stopped
+    with_track = 1;
+    signal_case(15, "SIGTERM");
+    signal_case(1, "SIGHUP");
+    signal_case(2, "SIGINT from outside");
+    with_track = 0;
+
+    test_group("q");
+    if (open_pty() == 1) {
+        var pq = start(1, slave, slave);
+        assert_eq(wait_shown("q:quit"), 1, "the screen is drawn");
+        # about 40 turns; the screen is read all the while, or the pty fills up and the loop waits
+        for (var i = 0; i < 200; i = i + 1) { take_screen(); sleep_ms(10); }
+        sys_write(master, "q", 1);
+        assert_eq(ended(pq), PT_DONE, "q ends it, and 40 idle turns did not fill the heap");
+        assert_eq(shown("q:quit") > 10, 1, "it kept repainting");
+        check_restored();
+        close_pty();
+    } else { assert_skip("no pty here"); }
+
+    # A terminal that goes away without a signal: nothing says so but the read, which answers
+    # end-of-file for ever while the descriptor stays "ready".
+    test_group("the terminal goes away");
+    if (open_pty() == 1) {
+        var pg = start(0, slave, slave);
+        assert_eq(wait_shown("q:quit"), 1, "the screen is drawn");
+        sys_close(master);
+        master = 0 - 1;
+        assert_eq(ended(pg), PT_DONE, "the loop ends");
+        close_pty();
+    } else { assert_skip("no pty here"); }
+
+    test_group("stdin is no terminal");
+    if (open_pty() == 1) {
+        var nothing = file_open("/dev/null", 0, 0);
+        var pi = start(1, nothing, slave);
+        assert_eq(ended(pi), PT_DONE, "it comes back at once");
+        sys_close(nothing);
+        assert_eq(screen_n, 0, "and wrote nothing to the terminal");
+        close_pty();
+    } else { assert_skip("no pty here"); }
+
+    test_group("stdout is no terminal");
+    if (open_pty() == 1) {
+        xunlink(OUTPATH);
+        var out = file_open(OUTPATH, 577, 420);
+        var po = start(1, slave, out);
+        assert_eq(ended(po), PT_DONE, "it comes back at once");
+        assert_eq(sys_lseek(out, 0, 2), 0, "and wrote no escapes into the file");
+        sys_close(out);
+        assert_eq(cooked_bits(), PT_ICANON_ECHO, "the terminal was not touched");
+        xunlink(OUTPATH);
+        close_pty();
+    } else { assert_skip("no pty here"); }
+
+    xunlink(DBPATH);
+    return assert_summary();
+}
+fn _entry(): i64 { var r = main(); sys_exit_group(r); return 0; }
+_entry();

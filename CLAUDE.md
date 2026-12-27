@@ -10,7 +10,7 @@
 **jalwa** — Cyrius port of a Rust project (full 5-crate workspace preserved at `rust-old/`).
 
 - **Type**: Port (Rust → Cyrius)
-- **License**: GPL-3.0-only
+- **License**: AGPL-3.0-only (version 3 of the License only)
 - **Language**: Cyrius (toolchain pinned in `cyrius.cyml [package].cyrius`)
 - **Version**: `VERSION` at the project root is the source of truth — do not inline the number here
 - **Standards**: [First-Party Standards](https://github.com/MacCracken/agnosticos/blob/main/docs/development/applications/first-party-standards.md) · [First-Party Documentation](https://github.com/MacCracken/agnosticos/blob/main/docs/development/applications/first-party-documentation.md)
@@ -20,7 +20,8 @@
 jalwa is the **AI-native media player for AGNOS** — media library (index, search,
 smart playlists), playback (decode → DSP/EQ/loudness → audio out), a terminal UI,
 a Wayland desktop GUI, AI recommendations/transcription via hoosh, and an MCP server.
-It sits on the **tarang** media framework and drives **dhvani** for audio DSP.
+It decodes with **shravan**, drives **dhvani** for audio DSP and plays through **mishran** or
+**vani**.
 
 ## The Port
 
@@ -33,10 +34,13 @@ Decisions in force (see port-audit + [ADRs](docs/adr/)):
 - **tarang is VIDEO-only** — it's still Rust, so only video is stubbed. **Audio playback is REAL**:
   shravan (decode/probe/tags) → dhvani (EQ + loudness normalize) → vani (ALSA/agnos out). Never
   route audio through tarang.
-- **GUI is DONE** — `jalwa gui` is a **Wayland** desktop shell: draw-command IR → CPU rasterizer
-  (kashi VGA 8x16 font, XRGB8888 wl_shm buffer) → control layer → present shell forked from `puka`.
-  **CPU framebuffer path, NOT mabda GPU**; dhancha was a design template, not a dep. The present
-  shell is **smoke-only** (unverifiable headless — validate on real AGNOS).
+- **GUI is DONE** — `jalwa gui`: draw-command IR → CPU rasterizer (kashi VGA 8x16 font,
+  XRGB8888 buffer) → control layer → render loop (`gui/present.cyr`) over one of two windows,
+  **Wayland** on Linux (forked from `puka`) and **setu** on AGNOS. **CPU framebuffer path, NOT
+  mabda GPU**; dhancha was a design template, not a dep. The loop and the setu window's input
+  have tests over stand-ins; drawing on either window needs a live desktop.
+- **No system call by number** outside `src/gui/wayland.cyr` (Linux only). AGNOS numbers its
+  calls differently, and no build says so: `sh scripts/check-raw-syscalls.sh`, also in CI.
 - **Video is backlogged (P1, top of roadmap)** — needs tarang + aethersafta (both still Rust).
 - **MPRIS export is deferred** — `samvada` is D-Bus client-only.
 

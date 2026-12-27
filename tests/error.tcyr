@@ -43,4 +43,4 @@ assert_eq(jlw_is_finite(JLW_POS_INF), 0, "+inf not finite");
 assert_eq(jlw_is_finite(JLW_NEG_INF), 0, "-inf not finite");
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);

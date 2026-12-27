@@ -113,4 +113,4 @@ assert_eq(jlw_gui_theme_from_name(0), JLW_GUI_THEME_AURORA, "null (unset env) ->
 jlw_gui_theme_apply(JLW_GUI_THEME_AURORA);
 
 var rc = assert_summary();
-syscall(60, rc);
+syscall(SYS_EXIT, rc);
