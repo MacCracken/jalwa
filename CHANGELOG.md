@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.6.1] - 2026-12-29 - the window comes from cylander
+
+jalwa had a Wayland client and a setu window of its own. [cylander](https://github.com/MacCracken/cylander) is both, for every
+application, and `jalwa gui` uses it now. `src/gui/wayland.cyr` and `src/gui/setu_present.cyr`, 782 lines, are gone.
+
+### Added
+
+- **On AGNOS the window takes the size the desktop gives it**, when it is maximized or dragged. It stayed at 800 by 600.
+- **A held key repeats**, on both desktops, where that makes sense: moving the selection, the volume, and typing in the search
+  box. Space, Enter and the others act once, however long they are down.
+- **`jalwa gui` on Linux opens in aethersafha** where `$SETU_SOCKET` names it.
+
+### Changed
+
+- **The window is not torn, and nothing is drawn into a frame that is on the screen**: cylander has two buffers, where jalwa's
+  Wayland window had one.
+- **A desktop that hangs no longer hangs jalwa.** What cannot be sent within two seconds ends the window.
+- **Without a desktop `jalwa gui` says which one it looked for.**
+- cylander 0.2.1 and takhti 0.1.0 are dependencies, and setu 0.9.2 → 0.10.0. The Linux binary is 9,362,112 B (9,320,472), the
+  AGNOS one 9,359,464 B (9,330,376).
+
+### Removed
+
+- The table of USB key numbers in `src/gui/input.cyr`: cylander gives every key by Linux's number on both desktops.
+- `bump-version.sh` and `scripts/version-bump.sh`, which wrote the version into `Cargo.toml`. There is none since 1.0.0.
+
+### Tests
+
+1,840 assertions in 39 suites (1,762 in 40). `tests/gui_present.tcyr` runs the window and its loop over a real setu connection, as
+the desktop: the end of a track without a key, one frame for a whole drag, every view at six sizes from 1 by 1 to 1920 by
+1080, typing with Shift, and held keys. It takes the place of `tests/gui_setu.tcyr`.
+
+Seen on 2026-12-29 on Hyprland 0.57.2 without a screen, where the library, the search, the themes, the covers and `q` were
+tried, and on agnos 1.59.0 with aethersafha 0.18.7 in QEMU, where the window opened at 890 by 593, was maximized, searched with
+capitals and quit. Not on real AGNOS hardware.
+
 ## [1.6.0] - 2026-12-26 - AGNOS repairs, AAC, ALAC and Opus, cyrius 6.7.24
 
 jalwa works on AGNOS: its library, its terminal UI, its window and its sound were each broken there by a

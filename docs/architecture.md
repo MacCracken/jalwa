@@ -25,9 +25,9 @@ ai/                 reco, daimon, fingerprint (network + kernel stubbed)
 ui/                 TUI over darshana: app, renderers, widgets, tui (run loop)
   │
 gui/                draw (IR) → raster (CPU framebuffer) → control (actions) →
-  │                 present (render loop) over wayland (Linux) or setu_present
-  │                 (AGNOS); theme, app, views, art_cache, input (evdev, HID
-  │                 and console scancodes → key)
+  │                 present (the render loop, in a window of cylander's); theme,
+  │                 app, views, art_cache, input (evdev codes and console
+  │                 scancodes → key)
   │
 mcp.cyr / mcp_serve.cyr   stdio JSON-RPC 2.0 server (8 tools, hand-rolled)
 ```
@@ -45,8 +45,8 @@ tarang (video) — still Rust — VIDEO ONLY, P1-blocked
 ```
 
 Deps are declared in `cyrius.cyml` and resolved with `cyrius deps`
-(mishran, setu, rupa, dhvani, abaco, darshana, sankoch, shravan, chitra,
-vani, kashi); stdlib via `cyrius lib sync`. The MCP server needs no dep — its loop is pure Cyrius.
+(mishran, cylander with setu and takhti, rupa, dhvani, abaco, darshana,
+sankoch, shravan, chitra, vani, kashi); stdlib via `cyrius lib sync`. The MCP server needs no dep — its loop is pure Cyrius.
 
 ## Design Principles
 
@@ -68,8 +68,8 @@ vani, kashi); stdlib via `cyrius lib sync`. The MCP server needs no dep — its 
    built in (`ai/`), not plugins (network + kernel currently stubbed).
 
 5. **Desktop GUI** — the shell rasterizes a draw-command IR to an XRGB8888
-   framebuffer (kashi font) and presents it over a puka-forked sovereign
-   Wayland client, or over setu on AGNOS. CPU path, not GPU.
+   framebuffer (kashi font) and presents it in a window of cylander's: on
+   a Wayland desktop, or on AGNOS's aethersafha. CPU path, not GPU.
 
 ## Blocked / Backlog
 

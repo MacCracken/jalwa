@@ -1,9 +1,9 @@
-# gui_present.tcyr -- the GUI's render loop (jlw_gui_run, src/gui/present.cyr) over a
-# stand-in window. The real windows (gui/wayland.cyr, gui/setu_present.cyr) need a compositor;
-# this file gives the same jlw_win_* seam from a pipe: a 'k' in it is a key, a 'c' the
-# close button. The engine plays through a stand-in backend too, whose track ends when the
-# test says so. A second thread writes the 'c' after five seconds, so a loop that sleeps
-# through the end of a track fails the test instead of hanging it.
+# gui_present.tcyr -- the GUI's window and its loop (src/gui/present.cyr) over a real connection.
+# This program is the desktop at the other end of it: it speaks setu, as aethersafha does. The
+# loop runs until the window is closed, so what the desktop says is sent before it starts, and
+# what it was told is read after it ends. The engine plays through a stand-in backend, whose
+# track ends when the test says so. A second thread closes the window after five seconds, so a
+# loop that sleeps through the end of a track fails the test instead of hanging it.
 
 include "src/error.cyr"
 include "src/core/types.cyr"
@@ -21,65 +21,18 @@ include "src/gui/raster.cyr"
 include "src/gui/input.cyr"
 include "src/gui/control.cyr"
 
-# ---- the stand-in window ----
-enum JlwWinAbi {
-    JLW_WIN_EV_NONE   = 0;
-    JLW_WIN_EV_RESIZE = 1;
-    JLW_WIN_EV_KEY    = 2;
-    JLW_WIN_EV_CLOSE  = 4;
-    JLW_WIN_EV_FRAME  = 8;
-}
-var jlw_win_w = 0;
-var jlw_win_h = 0;
-var win_buf = 0;
-var win_rd = 0 - 1;         # the window's descriptor, and the end the test writes to
-var win_wr = 0 - 1;
-var win_presents = 0;       # frames shown
-var win_polls = 0;          # reads of the window
-var win_key = 0;            # the evdev code a 'k' stands for
-var win_keys = 0;           # keys not taken yet
-
-fn jlw_win_open(title, w, h): i64 {
-    jlw_win_w = w;
-    jlw_win_h = h;
-    if (win_buf == 0) { win_buf = alloc(w * h * 4); }
-    win_presents = 0;
-    win_polls = 0;
-    return 1;
-}
-fn jlw_win_fd(win): i64 { return win_rd; }
-fn jlw_win_present_begin(win): i64 { return win_buf; }
-fn jlw_win_present_commit(win, x, y, w, h): i64 { win_presents = win_presents + 1; return 0; }
-fn jlw_win_resize_apply(win): i64 { return 0; }
-fn jlw_win_close(win): i64 { return 0; }
-fn jlw_win_poll_events(win): i64 {
-    win_polls = win_polls + 1;
-    var b[8];
-    store64(&b, 0);
-    if (sys_read(win_rd, &b, 1) <= 0) { return JLW_WIN_EV_CLOSE; }   # blocks when nothing is there
-    if (load8(&b) == 99) { return JLW_WIN_EV_CLOSE; }
-    if (load8(&b) == 107) { win_keys = 1; return JLW_WIN_EV_KEY; }
-    return JLW_WIN_EV_NONE;
-}
-fn jlw_win_next_key(win, out24): i64 {
-    if (win_keys == 0) { return 0; }
-    win_keys = 0;
-    store64(out24, win_key);
-    store64(out24 + 8, 1);
-    store64(out24 + 16, 0);
-    return 1;
-}
 include "src/gui/present.cyr"
 
-# the stdlib's fd_wait_ready, but the next `interrupted` calls say that a signal came first.
-# (The build warns that it is defined twice; the last one counts.)
+# the stdlib's fd_wait_ready, but the next `interrupted` waits for something to read say that a
+# signal came first. (The build warns that it is defined twice; the last one counts.)
 var interrupted = 0;
 fn fd_wait_ready(fd, want_write, timeout_ms): i64 {
-    if (interrupted > 0) { interrupted = interrupted - 1; return 0 - 4; }
+    if (interrupted > 0 && want_write == 0) { interrupted = interrupted - 1; return 0 - 4; }
     if (fd < 0) { return 0 - 9; }
     var pfd[8];
     store32(&pfd, fd);
     store32(&pfd + 4, 1);                       # events = POLLIN, revents = 0
+    if (want_write != 0) { store32(&pfd + 4, 4); }
     var ts[16];
     store64(&ts, timeout_ms / 1000);
     store64(&ts + 8, (timeout_ms % 1000) * 1000000);
@@ -91,6 +44,29 @@ fn fd_wait_ready(fd, want_write, timeout_ms): i64 {
     return 1;
 }
 
+# ---- the desktop ----
+var desk = 0 - 1;           # its end of the connection
+var desk_win = 0;           # jalwa's window
+var desk_msg = 0;
+
+fn desk_says(m): i64 { return setu_send(desk, m); }
+fn desk_key(usage, down): i64 { return desk_says(setu_input_key(1, usage, down)); }
+fn desk_types(usage): i64 { desk_key(usage, 1); return desk_key(usage, 0); }
+# the frames it was shown since it last looked, and the size of the last of them
+var desk_w = 0;
+var desk_h = 0;
+fn desk_frames(): i64 {
+    var n = 0;
+    while (setu_poll_input(desk, desk_msg) == 1) {
+        if (setu_msg_kind(desk_msg) == SETU_ATTACH) {
+            desk_w = setu_msg_arg(desk_msg, 1);
+            desk_h = setu_msg_arg(desk_msg, 2);
+        }
+        if (setu_msg_kind(desk_msg) == SETU_COMMIT) { n = n + 1; }
+    }
+    return n;
+}
+
 # ---- the stand-in audio backend: a track is done after `track_polls` questions ----
 var track_polls = 0;
 var step = 0.0;             # seconds the position moves with each question
@@ -99,7 +75,7 @@ var close_after = 0;        # close the window once this many tracks have been s
 fn be_play(path, vol, eq, norm): i64 {
     tracks_started = tracks_started + 1;
     track_polls = 2;
-    if (tracks_started == close_after) { sys_write(win_wr, "c", 1); }
+    if (tracks_started == close_after) { desk_says(setu_close(1)); }
     return 1;
 }
 fn be_done(h): i64 {
@@ -122,15 +98,22 @@ fn watchdog(arg): i64 {
         sleep_ms(10);
     }
     stopped_by_watchdog = 1;
-    sys_write(win_wr, "c", 1);
+    desk_says(setu_close(1));
     return 0;
 }
 
-fn open_window(): i64 {
-    var p: i32[2];
-    if (sys_pipe(&p) != 0) { return 0; }
-    win_rd = load32(&p);
-    win_wr = load32(&p + 4);
+# a window of w by h, and the thread that closes it when the loop does not end
+fn open_window(w, h): i64 {
+    var path = "/tmp/jalwa_gui_present.sock";
+    xunlink(path);
+    var l = setu_listen(path);
+    if (l < 0) { return 0; }
+    var c = setu_client_connect(path);
+    desk = setu_accept(l);
+    sys_close(l);
+    xunlink(path);
+    desk_says(setu_surface_created(1));         # the answer to the CREATE_SURFACE to come
+    desk_win = cyl_open_over(CYL_SETU, c, "jalwa", "jalwa", w, h, 0, 0, 0);
     stopped_by_watchdog = 0;
     watchdog_on = 1;
     return thread_create(&watchdog, 0);
@@ -138,13 +121,24 @@ fn open_window(): i64 {
 fn close_window(t): i64 {
     watchdog_on = 0;
     thread_join(t);
-    if (win_rd >= 0) { sys_close(win_rd); }
-    sys_close(win_wr);
+    if (desk >= 0) { sys_close(desk); }
+    desk = 0 - 1;
     return 0;
+}
+
+# the jalwa key that comes of key `usage`, pressed and let go
+var typed_app = 0;
+fn typed(usage): i64 {
+    JlwGuiApp_set_search_query(typed_app, "");
+    JlwGuiApp_set_search_active(typed_app, 1);
+    desk_types(usage);
+    jlw_gui_take_events(typed_app, desk_win);
+    return load8(JlwGuiApp_search_query(typed_app));
 }
 
 fn main(): i64 {
     alloc_init();
+    desk_msg = setu_msg_new();
     jlw_engine_set_audio_backend(&be_play, &be_done, &be_stop, &be_pos, &be_ctl);
     xunlink("/tmp/jalwa_gui_present.db");
     var app = jlw_gui_app_new(jlw_plib_open("/tmp/jalwa_gui_present.db"), jlw_engine_new(jlw_engine_config_default()));
@@ -156,32 +150,33 @@ fn main(): i64 {
 
     # nothing plays: the loop sleeps until the window says something
     test_group("idle");
-    var t0 = open_window();
-    win_key = 30;                                   # 'a', enqueue: one repaint
-    sys_write(win_wr, "kc", 2);
-    interrupted = 2;
-    assert_eq(jlw_gui_run(app), 0, "runs and closes");
-    assert_eq(interrupted, 0, "two signals during the wait did not end it");
+    var t0 = open_window(900, 600);
+    if (desk < 0) { assert_skip("no socket"); return assert_summary(); }
+    desk_types(0x04);                               # 'a', enqueue: one repaint
+    desk_says(setu_close(1));
+    interrupted = 1;
+    assert_eq(jlw_gui_run_in(app, desk_win), 0, "runs and closes");
+    assert_eq(interrupted, 0, "a signal during the wait did not end it");
     assert_eq(stopped_by_watchdog, 0, "closed by the window");
-    assert_eq(win_presents, 2, "the first paint and the key's");
-    assert_eq(win_polls, 2, "the window was read twice, once for each event");
+    assert_eq(desk_frames(), 1, "the first paint; what the window's last words changed is not drawn");
+    assert_eq(desk_w, 900, "of the window's width");
+    assert_eq(desk_h, 600, "and height");
     assert_eq(jlw_queue_len(JlwGuiApp_queue(app)), 1, "the key reached the app");
     close_window(t0);
 
     # a track ends while the window is silent: the queue goes on to the next one
     test_group("a track ends with no window event");
-    var t1 = open_window();
+    var t1 = open_window(900, 600);
     jlw_queue_enqueue(JlwGuiApp_queue(app), JlwMediaItem_id(b));
     jlw_gui_app_play_id(app, JlwMediaItem_id(a));
     assert_eq(tracks_started, 1, "A plays");
     close_after = 2;
-    assert_eq(jlw_gui_run(app), 0, "runs and closes");
+    assert_eq(jlw_gui_run_in(app, desk_win), 0, "runs and closes");
     assert_eq(stopped_by_watchdog, 0, "the loop noticed the end by itself");
     assert_eq(tracks_started, 2, "B was started");
     assert_eq(jlw_uuid_eq(JlwGuiApp_current_playing_id(app), JlwMediaItem_id(b)), 1, "B is the current track");
     assert_eq(JlwMediaItem_play_count(a), 1, "A was counted as played");
-    assert_eq(win_presents, 2, "the first paint and one for the new track");
-    assert_eq(win_polls, 1, "the window was read only when it had something to say");
+    assert_eq(desk_frames(), 2, "the first paint and one for the new track");
     assert_eq(stops, 1, "B was playing when the window closed: it was stopped");
     assert_eq(track_polls, 0, "and waited for");
     close_window(t1);
@@ -189,7 +184,7 @@ fn main(): i64 {
     # The clock and the seek bar: seven questions of 0.4 s each go from 0 to 2.8 s, which is
     # three different whole seconds, so two repaints; the eighth finds the track over.
     test_group("the position moves");
-    var t3 = open_window();
+    var t3 = open_window(900, 600);
     jlw_queue_clear(JlwGuiApp_queue(app));
     jlw_queue_enqueue(JlwGuiApp_queue(app), JlwMediaItem_id(a));
     jlw_queue_enqueue(JlwGuiApp_queue(app), JlwMediaItem_id(b));
@@ -198,19 +193,97 @@ fn main(): i64 {
     jlw_gui_app_play_id(app, JlwMediaItem_id(a));
     track_polls = 7;
     step = 0.4;
-    assert_eq(jlw_gui_run(app), 0, "runs and closes");
+    assert_eq(jlw_gui_run_in(app, desk_win), 0, "runs and closes");
     assert_eq(stopped_by_watchdog, 0, "by itself");
-    assert_eq(win_presents, 4, "the first paint, 1 s, 2 s, and the next track");
+    assert_eq(desk_frames(), 4, "the first paint, 1 s, 2 s, and the next track");
     step = 0.0;
     close_window(t3);
 
-    test_group("the window's descriptor is gone");
-    var t2 = open_window();
-    sys_close(win_rd);
-    win_rd = 0 - 1;
-    assert_eq(jlw_gui_run(app), 0, "the loop ends");
+    test_group("the desktop is gone");
+    var t2 = open_window(900, 600);
+    sys_close(desk);
+    desk = 0 - 1;
+    assert_eq(jlw_gui_run_in(app, desk_win), 0, "the loop ends");
     assert_eq(stopped_by_watchdog, 0, "at once");
     close_window(t2);
+
+    test_group("a new size");
+    var t4 = open_window(900, 600);
+    jlw_gui_present_frame(app, desk_win);
+    desk_says(setu_configure(1, 1000, 640, 0));
+    desk_says(setu_configure(1, 1280, 720, 0));
+    assert_eq(jlw_gui_take_events(app, desk_win), JLW_GUI_SAW_CHANGE, "is drawn anew");
+    jlw_gui_present_frame(app, desk_win);
+    assert_eq(desk_frames(), 2, "once for all the sizes of a drag");
+    assert_eq(desk_w, 1280, "in the last width");
+    assert_eq(desk_h, 720, "and height");
+    # Until jalwa had cylander a size it did not choose came on Wayland only. Any may come.
+    var sizes: i64[12];
+    sizes[0] = 1; sizes[1] = 1; sizes[2] = 40; sizes[3] = 900; sizes[4] = 1400; sizes[5] = 12;
+    sizes[6] = 160; sizes[7] = 90; sizes[8] = 333; sizes[9] = 777; sizes[10] = 1920; sizes[11] = 1080;
+    for (var view = 0; view < 7; view = view + 1) {
+        JlwGuiApp_set_view(app, view);
+        for (var i = 0; i < 12; i = i + 2) {
+            desk_says(setu_configure(1, sizes[i], sizes[i + 1], 0));
+            jlw_gui_take_events(app, desk_win);
+            jlw_gui_present_frame(app, desk_win);
+            assert_eq(desk_frames(), 1, "every view, at any size");
+            assert_eq(desk_w * 10000 + desk_h, sizes[i] * 10000 + sizes[i + 1], "is shown at it");
+        }
+    }
+    JlwGuiApp_set_view(app, JLW_GUI_VIEW_LIBRARY);
+
+    test_group("keys");
+    typed_app = app;
+    var wrong = 0;
+    for (var k = 0; k < 26; k = k + 1) { if (typed(4 + k) != 97 + k) { wrong = wrong + 1; } }
+    assert_eq(wrong, 0, "a to z");
+    for (var d = 0; d < 10; d = d + 1) { if (typed(0x1E + d) != 48 + (d + 1) % 10) { wrong = wrong + 1; } }
+    assert_eq(wrong, 0, "1 to 9 and 0");
+    assert_eq(typed(0x38), 47, "/");
+    assert_eq(typed(0x3A), 0, "F1 types nothing");
+    desk_key(0xE1, 1);
+    assert_eq(typed(0x11), 78, "Shift + n is 'N'");
+    desk_key(0xE5, 1);
+    desk_key(0xE1, 0);
+    assert_eq(typed(0x2E), 43, "still down on the other side: Shift + = is '+'");
+    desk_key(0xE5, 0);
+    assert_eq(typed(0x11), 110, "both up: 'n'");
+    JlwGuiApp_set_search_query(app, "");
+    JlwGuiApp_set_search_active(app, 0);
+    jlw_gui_app_update_search(app);
+
+    # A held key: the selection goes on, and a track is not started and stopped again and again.
+    test_group("a held key");
+    JlwGuiApp_set_selected_index(app, 0);
+    assert_eq(jlw_gui_key_repeats(app, 108, 0), 1, "Down repeats");
+    assert_eq(jlw_gui_key_repeats(app, 13, 0), 1, "so does the volume");
+    assert_eq(jlw_gui_key_repeats(app, 57, 0), 0, "space does not");
+    assert_eq(jlw_gui_key_repeats(app, 28, 0), 0, "nor Enter");
+    assert_eq(jlw_gui_key_repeats(app, 15, 0), 0, "nor Tab");
+    assert_eq(jlw_gui_key_repeats(app, 16, 0), 0, "nor q");
+    JlwGuiApp_set_search_active(app, 1);
+    assert_eq(jlw_gui_key_repeats(app, 57, 0), 1, "while searching everything does");
+    JlwGuiApp_set_search_active(app, 0);
+    desk_key(0x51, 1);
+    jlw_gui_take_events(app, desk_win);
+    assert_eq(JlwGuiApp_selected_index(app), 1, "Down is one row");
+    JlwGuiApp_set_selected_index(app, 0);
+    sleep_ms(450);
+    assert_eq(jlw_gui_take_events(app, desk_win), JLW_GUI_SAW_CHANGE, "and while it is held");
+    assert_eq(JlwGuiApp_selected_index(app), 1, "another");
+    desk_key(0x51, 0);
+    desk_key(0x2B, 1);
+    jlw_gui_take_events(app, desk_win);
+    var was = JlwGuiApp_view(app);
+    sleep_ms(450);
+    assert_eq(jlw_gui_take_events(app, desk_win), JLW_GUI_SAW_NOTHING, "a held Tab does nothing more");
+    assert_eq(JlwGuiApp_view(app), was, "and stays in its view");
+    desk_key(0x2B, 0);
+    desk_types(0x14);
+    assert_eq(jlw_gui_take_events(app, desk_win), JLW_GUI_SAW_END, "q ends jalwa");
+    cyl_close(desk_win);
+    close_window(t4);
 
     xunlink("/tmp/jalwa_gui_present.db");
     return assert_summary();

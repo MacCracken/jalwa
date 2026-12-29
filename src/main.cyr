@@ -36,16 +36,7 @@ include "src/gui/draw.cyr"
 include "src/gui/raster.cyr"
 include "src/gui/input.cyr"
 include "src/gui/control.cyr"
-# Display backend — jalwa's GUI is cross-platform: agnos presents its XRGB8888 raster
-# over setu (the sovereign desktop -> aethersafha), Linux over Wayland. Both define the
-# same jlw_win_* seam that present.cyr drives; exactly one is included per target.
-#ifdef CYRIUS_TARGET_AGNOS
-include "src/gui/setu_present.cyr"    # AGNOS: setu display backend
-#endif
-#ifndef CYRIUS_TARGET_AGNOS
-include "src/gui/wayland.cyr"          # Linux: Wayland backend
-#endif
-include "src/gui/present.cyr"    # render loop over the jlw_win_* seam
+include "src/gui/present.cyr"    # the window (cylander's, on Wayland and on AGNOS) and its loop
 
 # ===== library open =====
 # the default library, or 0 when it cannot be opened.

@@ -14,7 +14,7 @@ Thank you for your interest in contributing to jalwa.
 
 - The [Cyrius](https://github.com/MacCracken/cyrius) toolchain, at the version `cyrius.cyml` names (`cyrius = "…"`)
 - To hear something: a sound card ALSA knows, or a running `mishrand`
-- For the GUI: a Wayland compositor
+- For the GUI: a Wayland desktop, or aethersafha
 
 ## What CI runs
 

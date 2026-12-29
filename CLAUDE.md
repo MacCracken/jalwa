@@ -19,7 +19,7 @@
 
 jalwa is the **AI-native media player for AGNOS** — media library (index, search,
 smart playlists), playback (decode → DSP/EQ/loudness → audio out), a terminal UI,
-a Wayland desktop GUI, AI recommendations/transcription via hoosh, and an MCP server.
+a desktop GUI, AI recommendations/transcription via hoosh, and an MCP server.
 It decodes with **shravan**, drives **dhvani** for audio DSP and plays through **mishran** or
 **vani**.
 
@@ -35,11 +35,11 @@ Decisions in force (see port-audit + [ADRs](docs/adr/)):
   shravan (decode/probe/tags) → dhvani (EQ + loudness normalize) → vani (ALSA/agnos out). Never
   route audio through tarang.
 - **GUI is DONE** — `jalwa gui`: draw-command IR → CPU rasterizer (kashi VGA 8x16 font,
-  XRGB8888 buffer) → control layer → render loop (`gui/present.cyr`) over one of two windows,
-  **Wayland** on Linux (forked from `puka`) and **setu** on AGNOS. **CPU framebuffer path, NOT
-  mabda GPU**; dhancha was a design template, not a dep. The loop and the setu window's input
-  have tests over stand-ins; drawing on either window needs a live desktop.
-- **No system call by number** outside `src/gui/wayland.cyr` (Linux only). AGNOS numbers its
+  XRGB8888 buffer) → control layer → render loop (`gui/present.cyr`) in a window of **cylander**'s,
+  on Wayland and on AGNOS's aethersafha alike. **CPU framebuffer path, NOT
+  mabda GPU**; dhancha was a design template, not a dep. `tests/gui_present.tcyr` runs the loop over
+  a real connection, as the desktop; a change to the window itself belongs in cylander.
+- **No system call by number**. AGNOS numbers its
   calls differently, and no build says so: `sh scripts/check-raw-syscalls.sh`, also in CI.
 - **Video is backlogged (P1, top of roadmap)** — needs tarang + aethersafta (both still Rust).
 - **MPRIS export is deferred** — `samvada` is D-Bus client-only.
@@ -99,7 +99,7 @@ corrupt it. Serialize parallel toolchain calls behind a file lock:
 
 - **`dhvani`** — the gold-standard completed port (audio engine). Methodology template.
 - **`vidya`** — Cyrius language + cross-language reference corpus (`content/`).
-- **`puka`** — Cyrius Wayland/mabda app; the GUI reference for `jalwa-gui`.
+- **`cylander`** — the window library: its README and `docs/guides/adopting.md`.
 - **`bote`** — MCP core; backs `src/mcp.cyr`.
 
 ## Documentation

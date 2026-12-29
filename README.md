@@ -47,14 +47,13 @@ src/playback   — real decode → output pipeline (shravan decode → dhvani EQ
 src/ai         — recommendations, daimon, fingerprint scaffold
 src/ui         — terminal UI (interactive run loop over darshana)
 src/gui        — desktop GUI: draw-command IR → CPU rasterizer (kashi VGA 8x16 font,
-                 XRGB8888 buffer) → control layer → present loop over a Wayland window
-                 (puka-forked) or, on AGNOS, a setu one
+                 XRGB8888 buffer) → control layer → present loop in a window of cylander's
 src/mcp*       — MCP stdio JSON-RPC 2.0 server (8 tools)
 ```
 
 Key deps (resolved via `cyrius.cyml`): **dhvani** (audio DSP), **shravan** (codecs),
 **mishran** (audio mixer), **vani** (audio out), **patra** (DB), **darshana** (TUI),
-**kashi** (font), **chitra** (cover art), **setu** (the AGNOS desktop's protocol), **rupa**
+**kashi** (font), **chitra** (cover art), **cylander** (the window, on Wayland and on AGNOS's desktop), **rupa**
 (theme colours), plus **yukti**, **abaco**, **sankoch**.
 
 ## Build

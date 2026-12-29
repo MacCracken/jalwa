@@ -25,7 +25,7 @@ cyrius test                              # run tests/*.tcyr (bare = what CI does
 - `info` — show format/duration/codec/tags for a file
 - `search`, `stats`, `library`, `export`
 - `tui` — interactive terminal UI
-- `gui` — desktop GUI: a Wayland window on Linux, a setu one on AGNOS; needs a compositor
+- `gui` — desktop GUI, on a Wayland desktop or on aethersafha (on Linux where `$SETU_SOCKET` names it)
 - `mcp` — stdio JSON-RPC 2.0 MCP server (8 tools)
 
 Not working yet: `import` counts the tracks of an M3U file and stores nothing, and `devices` always

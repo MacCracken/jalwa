@@ -11,7 +11,7 @@ entry = "src/main.cyr"
 output = "jalwa"
 
 [deps]
-stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "assert", "math", "random", "chrono", "patra", "fs", "yukti", "hashmap", "tagged", "process", "ganita", "thread", "fnptr", "bayan", "freelist", "sakshi", "atomic", "sync", "thread_local", "result", "net", "bench"]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args", "assert", "math", "random", "chrono", "patra", "fs", "yukti", "hashmap", "tagged", "process", "ganita", "thread", "fnptr", "bayan", "freelist", "sakshi", "atomic", "sync", "thread_local", "result", "net", "bench", "mmap"]
 
 # mishran — the audio MIXER / routing server. jalwa streams its decoded PCM to
 # mishran (msh_client_*) so it shares the one hardware writer with every other
@@ -24,16 +24,23 @@ git = "https://github.com/MacCracken/mishran.git"
 tag = "0.6.0"
 modules = ["dist/mishran.cyr"]
 
-# setu — the AGNOS native display protocol. jalwa's agnos GUI backend
-# (src/gui/setu_present.cyr) presents its XRGB8888 raster over setu, replacing the Wayland
-# backend on agnos while Linux keeps it. Same cross-platform pattern as vani (ALSA/snd).
-# On agnos the client is handed the `#97` channel band when it is spawned and dials nothing.
-# `setu_client_connect(0)` asks setu for the address (explicit path > `$SETU_SOCKET` >
-# `/tmp/setu-display.sock` on Linux), so src/gui/setu_present.cyr passes 0.
+# cylander — the window of `jalwa gui`, on a Wayland desktop and on AGNOS's aethersafha alike. It
+# calls setu, the protocol of aethersafha, and takhti, its clipboard, so both come before it, at the
+# tags it names itself. jalwa calls neither.
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.9.2"
+tag = "0.10.0"
 modules = ["dist/setu.cyr"]
+
+[deps.takhti]
+git = "https://github.com/MacCracken/takhti.git"
+tag = "0.1.0"
+modules = ["dist/takhti.cyr"]
+
+[deps.cylander]
+git = "https://github.com/MacCracken/cylander.git"
+tag = "0.2.1"
+modules = ["dist/cylander.cyr"]
 
 # rupa — the shared desktop theme-token core (MUDRA / SHANTA). jalwa keeps its own
 # Aurora/Caustic/Sacred themes; the new "System (Desktop)" theme option reseats the

@@ -4,7 +4,7 @@
 > [`state.md`](state.md); the full plan + module ledger in
 > [`port-audit.md`](port-audit.md). This file is the *order* and the *gates*.
 
-## Status: **1.6.0 — parts of the Rust version are still missing**
+## Status: **1.6.1 — parts of the Rust version are still missing**
 
 jalwa-core, jalwa-playback (real audio), jalwa-ai, jalwa-ui, jalwa-gui, and the binary + MCP
 server are ported to Cyrius, but not all that they did. `jalwa import` and `jalwa devices` do not
@@ -127,8 +127,8 @@ The single largest remaining parity gap vs `rust-old/`. Deferred modules:
 of the scanner probe. **Unblock sequence:**
 1. **tarang → Cyrius** — a demux/decode path (tarang is currently the only video codec dep, still Rust).
 2. **Video surface** — a linkable Cyrius video output: either `aethersafta` ported (it's Rust;
-   `aethersafha` is a compositor *app*, not a lib), or a `wl_shm` video-buffer path added to
-   `src/gui/wayland.cyr` (the present shell already owns an XRGB8888 wl_shm buffer).
+   `aethersafha` is a compositor *app*, not a lib), or frames drawn into the window's own pixels
+   (`cyl_pixels`, XRGB8888, which jalwa has already).
 3. **Port the deferred modules** — `video_decode_thread`, `view_video`, the scanner's video-probe branch.
 4. **Wire the GUI** — replace the `jlw_gui_build_video` placeholder (draw.cyr) with a real frame
    blit; restore the engine's auto-switch-to-Video-view on video playback (app.rs:371 in rust-old).
@@ -140,17 +140,14 @@ AGNOS-native media-control convention (`majra` pub/sub or a `bote`/`setu` endpoi
 ### P3 — Mouse / pointer input — GUI interaction parity
 rust-old's egui GUI was **mouse-first** (clickable sidebar nav, list rows + grid cells, transport
 play/prev/next buttons, drag seek bar + volume + EQ band sliders, scroll-wheel list scroll). jalwa's
-Wayland shell is currently **keyboard-only** — `gui/wayland.cyr` binds `wl_keyboard` but not
-`wl_pointer`. To add:
-1. **Bind `wl_pointer`** off `wl_seat` and handle `enter`/`leave`/`motion`/`button`/`axis` events in
-   `gui/wayland.cyr`, alongside the keyboard ring (smoke-only, like the rest of the Wayland backend).
-2. **A testable hit-test layer** — `jlw_gui_hit_test(app, x, y, win_w, win_h) → (action, payload)`
+window is currently **keyboard-only**: cylander hands out the pointer, the buttons and the wheel on both
+desktops, and `jlw_gui_take_events` passes them over. To add:
+1. **A testable hit-test layer** — `jlw_gui_hit_test(app, x, y, win_w, win_h) → (action, payload)`
    mapping a click coordinate to a GUI action (select sidebar entry / library row|cell / transport
    play·prev·next / seek-to-ratio / EQ-band-set / grid·list toggle), reusing the same layout math as
    the draw builders. Headless-testable exactly like `jlw_gui_key_to_action` — no display needed.
-3. **Route** pointer events through `hit_test → apply_action` in the present loop; add hover highlight
-   and scroll-wheel list scroll. The hit-test + action layers are unit-tested; only the `wl_pointer`
-   wire handling is smoke-only.
+2. **Route** pointer events through `hit_test → apply_action` in the present loop; add hover highlight
+   and scroll-wheel list scroll. All of it can be unit-tested.
 
 ### P4 — GUI real album-art blit — ✅ **SHIPPED v1.3.0** ([ADR 0004](../adr/004-real-album-art-via-chitra.md))
 Done: `[deps.chitra]` decodes PNG/baseline-JPEG → RGBA8; jalwa-owned FLAC `PICTURE` + ID3v2
@@ -194,7 +191,8 @@ adaptive-album-palette (cover → k-means dominant) — the CPU-feasible slice o
 - **On AGNOS the terminal UI asks the console for keys every 10 ms**, because cyrius 6.7.24 cannot
   wait for them (`fd_wait_ready` answers -9 for the console until 6.8.1). Then
   `jlw_tui_console_key` can wait like the rest.
-- The setu window keeps its 800×600; a resize from the desktop is ignored.
+- A frame takes about 4 KB of a heap that gives nothing back. While a track plays there is one a second, for its clock:
+  some 16 MB an hour.
 - The window's seek bar stays empty, and the clock reads `0:01 / ?:??`: `jlw_engine_open` does not look up how long
   the track is, although the library knows. With the length set, `jlw_engine_seek` also refuses to go past the end.
 
@@ -252,26 +250,6 @@ AGNOS/Linux player.
 Worth noting anyway because **playlist_io is a rewrite-in-place path**, which is the exact
 shape the defect ate. If a Windows target is ever proposed, these two lines are the first to
 re-check.
-
-### The duplicate globals are `#ifdef`-guarded — verified, not waved through
-
-6.6.6 changes global redeclaration: a global redeclared later now wins **everywhere from
-program start** (the old "last definition wins" warning was false), and a global declared in
-two co-linked files with a different type or size is now a **compile error**. jalwa has five
-names declared twice, so this was checked line by line:
-
-- `JLW_GUI_WIN_W` / `JLW_GUI_WIN_H` — `src/gui/present.cyr:21–26`, and the two `W` values
-  **differ** (`800` vs `900`). They sit in mutually exclusive `#ifdef CYRIUS_TARGET_AGNOS` /
-  `#ifndef CYRIUS_TARGET_AGNOS` arms, so exactly one reaches the compiler per build.
-- `jlw_win_w` / `jlw_win_h` / `jlw_shm_ptr` — declared in both `src/gui/wayland.cyr` and
-  `src/gui/setu_present.cyr`. `src/main.cyr:44–47` includes **exactly one** of those two
-  backends per target, so they are never co-linked.
-
-**Conclusion: no change needed.** But this is the repo in the slice where that rule could
-have bitten, and the guard that saves it is a `#ifdef` in one file and an `include` choice in
-another — so after the bump, build **both** arms (host and `--agnos`) rather than only the
-host one, and confirm the window width the AGNOS build uses is 800 and not 900. That single
-number is the cheapest proof the guard still holds.
 
 ### What else was checked
 

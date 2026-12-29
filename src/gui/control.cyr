@@ -2,10 +2,10 @@
 #
 # jlw_gui_key_to_action (draw.cyr) turns a key into a JLW_GUI_ACT_*; this file APPLIES
 # that action to the GuiApp + engine — the actual "the GUI does something" behavior,
-# and the testable heart of the Wayland shell. View-aware, mirroring rust-old's
+# and the testable heart of the window. View-aware, mirroring rust-old's
 # per-view egui input handlers (library Enter/a/arrows, queue d/arrows) and the TUI's
 # proven keyboard semantics (ui/tui.cyr) for the bindings the mouse-driven egui GUI
-# lacked (view-cycle, volume, next/prev, EQ nudge). PURE of Wayland — the present
+# lacked (view-cycle, volume, next/prev, EQ nudge). It knows of no window — the present
 # shell (present.cyr) just feeds actions in and repaints. Returns a
 # run-status so the loop knows when to quit.
 
@@ -285,4 +285,17 @@ fn jlw_gui_handle_key_event(app, code, shift) {
     var key = jlw_gui_evdev_to_key(code, shift);
     if (JlwGuiApp_search_active(app) == 1) { return jlw_gui_handle_search_key(app, key); }
     return jlw_gui_apply_action(app, jlw_gui_key_to_action(key));
+}
+
+# 1 when a key that is held does its work again and again: what moves the selection or the volume, and all typing in the
+# search box. The others are done once, however long the key is down: a held space would start and stop the track
+# thirty times a second.
+#must_use
+fn jlw_gui_key_repeats(app, code, shift) {
+    if (JlwGuiApp_search_active(app) == 1) { return 1; }
+    var act = jlw_gui_key_to_action(jlw_gui_evdev_to_key(code, shift));
+    if (act == JLW_GUI_ACT_NAV_UP || act == JLW_GUI_ACT_NAV_DOWN) { return 1; }
+    if (act == JLW_GUI_ACT_NAV_LEFT || act == JLW_GUI_ACT_NAV_RIGHT) { return 1; }
+    if (act == JLW_GUI_ACT_VOL_UP || act == JLW_GUI_ACT_VOL_DOWN) { return 1; }
+    return 0;
 }
