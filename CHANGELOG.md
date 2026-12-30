@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2] - 2026-12-30 - the program for AGNOS
+
+### Added
+
+- **The release has `jalwa-agnos`, the program for AGNOS**, and `SHA256SUMS` lists it. It had the one for Linux alone, so a
+  package of jalwa could not be made for AGNOS.
+
 ## [1.6.1] - 2026-12-29 - the window comes from cylander
 
 jalwa had a Wayland client and a setu window of its own. [cylander](https://github.com/MacCracken/cylander) is both, for every

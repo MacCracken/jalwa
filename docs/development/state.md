@@ -5,7 +5,7 @@
 
 ## Version
 
-**1.6.1** (2026-12-29); 1.6.0 (2026-12-26) — cyrius 6.7.24, every dependency at the newest release a 6.7.24 program can use,
+**1.6.2** (2026-12-30), whose release has the program for AGNOS too; 1.6.1 (2026-12-29); 1.6.0 (2026-12-26) — cyrius 6.7.24, every dependency at the newest release a 6.7.24 program can use,
 the AGNOS call numbers repaired, AAC/ALAC/Opus. The Rust → Cyrius port shipped as **1.0.0** (2026-07-10), and the
 [roadmap](roadmap.md) has what is still missing;
 scaffolded 2026-07-09 via `cyrius port`. License: AGPL-3.0-only since 1.6.0.
