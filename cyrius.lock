@@ -1,7 +1,7 @@
 commit	9cca9fff2ed5d7a924b2617830f6999640f25ee2	abaco	https://github.com/MacCracken/abaco.git	2.11.0
 commit	bad65538b14f74db4cf2cd1df3b9991e2f01ec06	bayan	https://github.com/MacCracken/bayan.git	1.11.7
 commit	a74dbdf78048ddc53f75337f67fde7157a0b15d5	chitra	https://github.com/MacCracken/chitra.git	1.4.2
-commit	bab73b16af20bcd74e52061d94781d27c0004b29	cylander	https://github.com/MacCracken/cylander.git	0.2.1
+commit	05ed2745f003c945f9e7f702cf66383218d29c44	cylander	https://github.com/MacCracken/cylander.git	0.4.1
 commit	59e343dc62b55b0552362314073ea3c67b337f63	darshana	https://github.com/MacCracken/darshana.git	1.8.1
 commit	69c9d8cf885338114788b05203ba316c6e57608b	dhvani	https://github.com/MacCracken/dhvani.git	2.11.6
 commit	5050637b254d73c5f3c2983fea185d81773c415b	garjan	https://github.com/MacCracken/garjan.git	2.9.0
@@ -17,7 +17,7 @@ commit	dbba6a12252717b5e6aeb5e2db3a1dccfa181be8	prani	https://github.com/MacCrac
 commit	8865e0a4dd51327ff386e8f3ac25d08b9f52c4e9	rupa	https://github.com/MacCracken/rupa.git	0.2.2
 commit	810e0c468c494095ab694d005c8753dfa72717a4	sakshi	https://github.com/MacCracken/sakshi.git	2.7.1
 commit	c1ae704964d491628447ac37af65649a827a1726	sankoch	https://github.com/MacCracken/sankoch.git	2.10.2
-commit	76c11c410d743f13ef536b8b3e60ac0c84354e2f	setu	https://github.com/MacCracken/setu.git	0.10.0
+commit	c50021f9f82154bd46bae66e6c7b682eab825520	setu	https://github.com/MacCracken/setu.git	0.13.0
 commit	52d20c99c0fc0a2afb1156a55cb573a3cee1ba04	shabda	https://github.com/MacCracken/shabda.git	3.3.0
 commit	b1bdb2540b22828eee433f481b468fa0facbe8f0	shabdakosh	https://github.com/MacCracken/shabdakosh.git	3.3.0
 commit	e6dba27c86c4438f48396f59948c2fbdf3df1670	shravan	https://github.com/MacCracken/shravan.git	2.12.7
@@ -56,7 +56,7 @@ ca93499db0defde616415b0d954a7b3e61bf90fa354f1388fd18836712c06e76  lib/chrono.cyr
 a47ac3f57dbb406f1f66b3dc40a90b96b759e3864fc5f4a0b08652f03985d93b  lib/chrono_tz.cyr
 60f616c687f93b0430f91efdc59c5dc5af56f76de4d0ebddda9bf40690983894  lib/cpuid.cyr
 096eabc580c807f3e378fbe56058780a28cdf95b9c70b44672bca0a71cf969f6  lib/ct.cyr
-ffc1a9f0368ee2a19c5da383093aca42c3cf2863393d8fa522e3343d832eacec  lib/cylander.cyr
+fc6a755d76b9fee070435f8316424c72e7bfeace466dba27c87494afe804c8a9  lib/cylander.cyr
 538991779d3f1591c2cd026e07208935ca1bff561db55200565d40357d6f4d9a  lib/darshana.cyr
 a391be18ece7f7e9dc401eed21f655aeb7ab0c4e5ceb877a3e2e2f96b2c811cb  lib/dhvani.cyr
 98d1536d5bb355549b7e7be257fb6a5620525f93b447a5a5759b04a0aa053191  lib/dxgi.cyr
@@ -112,7 +112,7 @@ e66e0d3c1886cfc2b56551f8a7530a7a88647e3d0bc787c56974420259d903af  lib/result.cyr
 7f6f5cdc8041047ae451b2a4f8f3baf6b678fd2966ae2e250fdd8dde2d4269b2  lib/sandhi.cyr
 532c80abafb76c71b11dd8f2e8b35f1d801566d563f8d9f6720f44b36a514476  lib/sankoch.cyr
 dc500d517e0896751699302f6d6033b765378576f8e9ac144480262ab4214348  lib/security.cyr
-996abbd03bdcdcec2a8e817be78cff7f97f3372add65b9b2cb92577a42da2519  lib/setu.cyr
+ee26ae01900b959cd86e00a7fe9ced0d2021cbe3d185388d84f3eb14b023c6cb  lib/setu.cyr
 073f397495b614c2661be1d92ab490bb1805ad57d2bcd1b827d21459dae7e27f  lib/sha1.cyr
 01079091cf32f35b8b8daeb5516aee46ffe6e37a9c8277162ffa8bcf195f667a  lib/shabda.cyr
 e5ea7e0533d7c02ae21443d4c6beb6ba2134324ea16c2e2a589ce756fd3e6757  lib/shabdakosh.cyr

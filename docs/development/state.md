@@ -5,7 +5,7 @@
 
 ## Version
 
-**1.6.2** (2026-12-30), whose release has the program for AGNOS too; 1.6.1 (2026-12-29); 1.6.0 (2026-12-26) — cyrius 6.7.24, every dependency at the newest release a 6.7.24 program can use,
+**1.6.3** (2026-12-31), the newest cylander and setu; 1.6.2 (2026-12-30), whose release has the program for AGNOS too; 1.6.1 (2026-12-29); 1.6.0 (2026-12-26) — cyrius 6.7.24, every dependency at the newest release a 6.7.24 program can use,
 the AGNOS call numbers repaired, AAC/ALAC/Opus. The Rust → Cyrius port shipped as **1.0.0** (2026-07-10), and the
 [roadmap](roadmap.md) has what is still missing;
 scaffolded 2026-07-09 via `cyrius port`. License: AGPL-3.0-only since 1.6.0.
@@ -76,7 +76,7 @@ Backlogged (post-v1, in [`roadmap.md`](roadmap.md)): **`jalwa import` and `jalwa
 
 - **stdlib** (via `cyrius lib sync`): string, fmt, alloc, vec, str, syscalls, io, args, assert, math, random, chrono, patra, fs, yukti, hashmap, tagged, process, **ganita, thread, fnptr, bayan** (last 4 added for shravan)
 - **dist repos** (`[deps.X]` via `cyrius deps`) — all 13 at the newest release that a cyrius 6.7.24 program can
-  use. **mishran 0.6.0 · cylander 0.2.1 (with setu 0.10.0 and takhti 0.1.0) · rupa 0.2.2 · dhvani 2.11.6 · abaco 2.11.0 ·
+  use. **mishran 0.6.0 · cylander 0.4.1 (with setu 0.13.0 and takhti 0.1.0) · rupa 0.2.2 · dhvani 2.11.6 · abaco 2.11.0 ·
   darshana 1.8.1 · sankoch 2.10.2 · shravan 2.12.7 · chitra 1.4.2 · vani 1.3.2 · kashi 1.5.0**. sankoch, vani,
   patra, yukti and sakshi have newer releases, which need cyrius 6.8.
   (dep order matters: sankoch before shravan and chitra, which call into it). ai-hwaccel / bote /

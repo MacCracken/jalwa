@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.3] - 2026-12-31 - the window while it is resized
+
+### Fixed
+
+- **On AGNOS the window keeps its content while it is resized.** It could be empty for a frame at any step of a dragged edge.
+- jalwa tells aethersafha that it is done when it ends, so that it is not taken for a crash on Linux either.
+
+### Changed
+
+- setu 0.10.0 → 0.13.0 and cylander 0.2.1 → 0.4.1. Nothing in jalwa's own source moved.
+
 ## [1.6.2] - 2026-12-30 - the program for AGNOS
 
 ### Added

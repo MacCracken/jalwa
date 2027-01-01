@@ -29,7 +29,7 @@ modules = ["dist/mishran.cyr"]
 # tags it names itself. jalwa calls neither.
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.10.0"
+tag = "0.13.0"
 modules = ["dist/setu.cyr"]
 
 [deps.takhti]
@@ -39,7 +39,7 @@ modules = ["dist/takhti.cyr"]
 
 [deps.cylander]
 git = "https://github.com/MacCracken/cylander.git"
-tag = "0.2.1"
+tag = "0.4.1"
 modules = ["dist/cylander.cyr"]
 
 # rupa — the shared desktop theme-token core (MUDRA / SHANTA). jalwa keeps its own
