@@ -20,6 +20,7 @@ Thank you for your interest in contributing to jalwa.
 
 ```sh
 cyrius deps                                              # resolve the dependencies into lib/
+./scripts/check-notices.sh                               # LICENSE-THIRD-PARTY is that of the shravan in lib/
 cyrius build src/main.cyr build/jalwa                    # Linux
 cyrius build --agnos src/main.cyr build/jalwa-agnos      # AGNOS
 sh scripts/check-raw-syscalls.sh                         # no system calls by number

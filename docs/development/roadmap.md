@@ -4,7 +4,7 @@
 > [`state.md`](state.md); the full plan + module ledger in
 > [`port-audit.md`](port-audit.md). This file is the *order* and the *gates*.
 
-## Status: **1.6.3 — parts of the Rust version are still missing**
+## Status: **1.6.4 — parts of the Rust version are still missing**
 
 jalwa-core, jalwa-playback (real audio), jalwa-ai, jalwa-ui, jalwa-gui, and the binary + MCP
 server are ported to Cyrius, but not all that they did. `jalwa import` and `jalwa devices` do not

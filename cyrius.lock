@@ -20,7 +20,7 @@ commit	c1ae704964d491628447ac37af65649a827a1726	sankoch	https://github.com/MacCr
 commit	c50021f9f82154bd46bae66e6c7b682eab825520	setu	https://github.com/MacCracken/setu.git	0.13.0
 commit	52d20c99c0fc0a2afb1156a55cb573a3cee1ba04	shabda	https://github.com/MacCracken/shabda.git	3.3.0
 commit	b1bdb2540b22828eee433f481b468fa0facbe8f0	shabdakosh	https://github.com/MacCracken/shabdakosh.git	3.3.0
-commit	e6dba27c86c4438f48396f59948c2fbdf3df1670	shravan	https://github.com/MacCracken/shravan.git	2.12.7
+commit	e77915b7df64c2d03a8daf3f6f9392fcced31505	shravan	https://github.com/MacCracken/shravan.git	2.12.11
 commit	3ce073b02b9640ef645c3990c3a5b5def8dc1672	svara	https://github.com/MacCracken/svara.git	3.15.0
 commit	46b5874d074a90678dd19c9643f73496a4c15b82	takhti	https://github.com/MacCracken/takhti.git	0.1.0
 commit	2862a7d2f20629b1dbb5de69aa23a0e45c395c85	vani	https://github.com/MacCracken/vani.git	1.3.2
@@ -117,7 +117,7 @@ ee26ae01900b959cd86e00a7fe9ced0d2021cbe3d185388d84f3eb14b023c6cb  lib/setu.cyr
 01079091cf32f35b8b8daeb5516aee46ffe6e37a9c8277162ffa8bcf195f667a  lib/shabda.cyr
 e5ea7e0533d7c02ae21443d4c6beb6ba2134324ea16c2e2a589ce756fd3e6757  lib/shabdakosh.cyr
 6fa1c1aabb515b0ae30b718d4bf7c5fff14dcde96b360d85fb34ced49c2302ca  lib/shadow.cyr
-a892150e963e09e9c70e6025ddb3cb0235156aeba81a3adba15cc1a2f5337fed  lib/shravan.cyr
+c3b73a033210e3a1357ce046369e394a4e562efaf7d8495c8edc38e1139acceb  lib/shravan.cyr
 41bdb1f8e19d3d11134116166ac23cab9eb5710af4b0fab6cce91d5149d7bfbd  lib/sigil.cyr
 c0664f69cd1f5b04c4b971e6a3f9ecb0e74ec1fd9be2849d1c1aae57c4095d11  lib/simd.cyr
 e544c6dbc67c9a23b2bb1848a7faaa4fc63c90154e3f10b9982f7431357da522  lib/slice.cyr

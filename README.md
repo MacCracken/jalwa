@@ -108,3 +108,11 @@ The jalwa program holds shabdakosh's English word list (through dhvani), which c
 [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), Copyright (C) 1993-2015
 Carnegie Mellon University. Its licence asks a program's documentation to carry the notice: it is in
 [LICENSE-CMUDICT](LICENSE-CMUDICT), and has to stay with every copy of the program.
+
+It also holds the audio codecs of shravan, which are ported in part from libopus, libFLAC, FFmpeg and others. Their
+notices are in [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY). The file is shravan's: where it says `LICENSE`, it means
+shravan's own and not jalwa's.
+
+shravan and the other libraries in `lib/` are GPL-3.0-only, and that license's text is in [COPYING](COPYING). Section 13 of
+both licenses allows them in a program under the AGPL. `LICENSE`, `LICENSE-CMUDICT`, `LICENSE-THIRD-PARTY` and `COPYING` have
+to stay with every copy of the program.

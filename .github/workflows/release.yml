@@ -75,7 +75,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           NAME="${{ github.event.repository.name }}"
           git archive --format=tar.gz --prefix="$NAME-$TAG/" -o "$NAME-$TAG.tar.gz" HEAD
-          sha256sum "$NAME-$TAG.tar.gz" LICENSE-CMUDICT > SHA256SUMS
+          sha256sum "$NAME-$TAG.tar.gz" LICENSE LICENSE-CMUDICT LICENSE-THIRD-PARTY COPYING > SHA256SUMS
           # The programs are downloaded as "$NAME" and "$NAME-agnos", so they are listed without
           # their folder: then `sha256sum -c SHA256SUMS` finds them beside the others.
           (cd build && sha256sum "$NAME" "$NAME-agnos") >> SHA256SUMS
@@ -88,6 +88,9 @@ jobs:
           files: |
             ${{ github.event.repository.name }}-${{ github.ref_name }}.tar.gz
             SHA256SUMS
+            LICENSE
             LICENSE-CMUDICT
+            LICENSE-THIRD-PARTY
+            COPYING
             build/${{ github.event.repository.name }}
             build/${{ github.event.repository.name }}-agnos

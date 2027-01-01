@@ -80,7 +80,7 @@ modules = ["dist/sankoch.cyr"]
 
 [deps.shravan]
 git = "https://github.com/MacCracken/shravan.git"
-tag = "2.12.7"
+tag = "2.12.11"
 modules = ["dist/shravan.cyr"]
 
 # chitra — pure-Cyrius CPU image decoder (PNG, JPEG, BMP, GIF -> RGBA8; CMYK JPEG -> its

@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.6.4] - 2027-01-01 - the notices of the codecs
+
+jalwa's own code has not changed.
+
+### Added
+
+- **`LICENSE-THIRD-PARTY` and `COPYING`,** in the repository and as files of the release. jalwa holds shravan's audio codecs,
+  which are
+  ported in part from libopus, libFLAC, FFmpeg and others, and their licenses ask that the notices go along with each copy of
+  the
+  program. `COPYING` is the text of the GPL, version 3, which shravan and the other libraries are under. ⚠ They were missing in
+  every
+  release since 1.0.0: whoever passes jalwa on takes the two files with it, beside `LICENSE` and `LICENSE-CMUDICT`.
+- **`LICENSE`, jalwa's own license (the AGPL), is a file of the release too.** It was in the source archive only, and beside
+  `COPYING` alone the program would look as if it were under the GPL.
+- `scripts/check-notices.sh`, in CI: `LICENSE-THIRD-PARTY` is that of the shravan in `lib/`, word for word.
+
+### Changed
+
+- **shravan 2.12.7 → 2.12.11.** AAC with noise in it plays the same each time, and with other noise than in 1.6.3; every other
+  file
+  plays as before, to the sample. An AAC stream of many channels that runs out of memory is an error and no crash. An MP3 or
+  an `.aac` file leaves about 1% less memory behind.
+
+### Fixed
+
+- **The source archive no longer holds `build/`:** four old programs, in git since the port began, and since 1.6.1 a second copy
+  of most
+  of `lib/`. 44 MB in all.
+
+### Tests
+
+1,840 assertions in 39 suites, as in 1.6.3. 96 files (WAV, FLAC, MP3, AAC, M4A, Opus, Vorbis, and damaged copies) went through
+1.6.3 and this version, with the samples taken where jalwa hands them to the mixer: 89 give the same answers and the same
+samples, and the other 7 are AAC with noise. The Linux binary is 9,387,184 B (9,370,432), the AGNOS one 9,384,552 B (9,367,800).
+
 ## [1.6.3] - 2026-12-31 - the window while it is resized
 
 ### Fixed
